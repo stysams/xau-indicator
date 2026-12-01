@@ -6,3 +6,4 @@ memory/*.md
 .paseo-runtime/
 node_modules/
 *.log
+tools/pattern-backtest/data/

@@ -1,8 +1,72 @@
 import { px } from '../core/format.js';
-import { getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
+import { PATTERN_STATS_MIN_N, getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
+import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain } from '../net/loader.js';
 import { barsForChart } from '../net/rest.js';
-import { $, state } from '../state.js';
+import { $, mkt, state } from '../state.js';
+
+const VERDICT_LABEL = { pass: '通过', fail: '未通过', insufficient: '样本不足' };
+
+function fmtR(v) {
+  if (v == null || !Number.isFinite(v)) return '--';
+  const s = v.toFixed(2);
+  return (v >= 0 ? '+' : '') + (s === '-0.00' ? '0.00' : s) + 'R';
+}
+
+function costText() {
+  const c = mkt().patternCost || {};
+  const parts = [];
+  if (c.px) parts.push('点差 ' + c.px);
+  if (c.pct) parts.push('手续费 ' + (c.pct * 100).toFixed(2) + '%');
+  return parts.length ? parts.join(' + ') : '未计成本';
+}
+
+function renderStats(st) {
+  const expectEl = $('patExpect');
+  const winRateEl = $('patWinRate');
+  const has = st && st.total > 0 && st.avgR != null;
+  if (expectEl) {
+    if (has) {
+      const ci = st.rSe != null ? ' ±' + (1.96 * st.rSe).toFixed(2) : '';
+      expectEl.textContent = fmtR(st.avgR) + ci + ' · ' + st.total + '笔' + (st.enough ? '' : ' · 样本不足');
+      const cls = !st.enough ? 'is-muted' : (st.ciLo > 0 ? 'is-up' : (st.ciHi < 0 ? 'is-dn' : 'is-warn'));
+      expectEl.className = 'pat-val num pat-stat ' + cls;
+    } else {
+      expectEl.textContent = '暂无已平';
+      expectEl.className = 'pat-val num pat-stat is-muted';
+    }
+    expectEl.title = '近端已平仓订单每笔平均净盈亏。R = 初始止损距离；TP1 平半仓，余仓随保本、TP2 或反手离场；' +
+      '已扣成本（' + costText() + '）。± 为 95% 区间。少于 ' + PATTERN_STATS_MIN_N + ' 笔时区间太宽，不能据此比较档位或参数。';
+  }
+  if (winRateEl) {
+    if (has) {
+      const pct = Math.round(st.winRate * 100);
+      winRateEl.textContent = pct + '% (' + st.wins + '/' + st.total + ')';
+      winRateEl.className = 'pat-val num ' + (!st.enough ? 'is-muted' : (pct >= 55 ? 'is-up' : (pct < 45 ? 'is-dn' : 'is-amber')));
+    } else {
+      winRateEl.textContent = '暂无已平';
+      winRateEl.className = 'pat-val num is-muted';
+    }
+    winRateEl.title = '扣成本后净盈利的笔数占比。只看胜率会忽略盈亏幅度，请以「近端期望」为准。';
+  }
+}
+
+function renderVerdict(mode) {
+  const el = $('patVerdict');
+  if (!el) return;
+  const v = patternValidationFor(state.mkt, state.tf, mode);
+  if (!v) {
+    el.textContent = '未检验';
+    el.className = 'pat-val pat-stat is-muted';
+    el.title = '该品种、周期、档位没有离线回测结果。运行 tools/pattern-backtest 后可生成。';
+    return;
+  }
+  el.textContent = (VERDICT_LABEL[v.verdict] || v.verdict) + ' · ' + fmtR(v.avgR) + ' / 随机 ' + fmtR(v.baseR);
+  el.className = 'pat-val num pat-stat ' + (v.verdict === 'pass' ? 'is-up' : (v.verdict === 'fail' ? 'is-dn' : 'is-muted'));
+  el.title = '离线回测（' + PATTERN_VALIDATION.generatedAt + ' 生成）。测试段 ' + v.from + ' 至 ' + v.to + '：' + v.n + ' 笔，每笔净 ' +
+    fmtR(v.avgR) + '（±' + (1.96 * v.se).toFixed(2) + '），同段随机入场 ' + fmtR(v.baseR) + '；训练段 ' + v.trainN + ' 笔，每笔净 ' +
+    fmtR(v.trainR) + '，随机 ' + fmtR(v.trainBaseR) + '。\n通过标准：' + PATTERN_VALIDATION.rule + '。';
+}
 import { drawChart } from '../view/chart.js';
 import { refreshAfterInd, saveInd } from './indicator-menu.js';
 
@@ -131,8 +195,6 @@ export function renderPatternPanel(klines, ticker) {
   const tpEl = $('patTp');
   const multEl = $('patMult');
   const pnlEl = $('patPnl');
-  const winRateEl = $('patWinRate');
-  const winRateLabelEl = $('patWinRateLabel');
   const rfEl = $('patRf');
   const rfLabelEl = $('patRfLabel');
 
@@ -220,18 +282,8 @@ export function renderPatternPanel(klines, ticker) {
     multEl.textContent = pack.multText || (isXaudz ? '--' : 'SL×1.5 | TP1×1.5 | TP2×3.45');
   }
 
-  if (winRateLabelEl) winRateLabelEl.textContent = isXaudz ? '近端 TP1 达标率' : '近端胜率';
-  if (winRateEl) {
-    const st = pack.stats;
-    if (st && st.total > 0 && st.winRate != null) {
-      const pct = Math.round(st.winRate * 100);
-      winRateEl.textContent = pct + '% (' + st.wins + '/' + st.total + ')';
-      winRateEl.className = 'pat-val num ' + (pct >= 55 ? 'is-up' : (pct < 45 ? 'is-dn' : 'is-amber'));
-    } else {
-      winRateEl.textContent = '暂无已平';
-      winRateEl.className = 'pat-val num is-muted';
-    }
-  }
+  renderStats(pack.stats);
+  renderVerdict(curMode);
 
   if (pnlEl) {
     if (active && pack.pnlPct != null && pack.pnlPts != null) {

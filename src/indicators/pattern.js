@@ -29,6 +29,96 @@ export const SESSION_PROFILES_3M = {
 // TP1 触达后移动保本锁盈的盈利侧缓冲幅度（ATR 倍数，覆盖点差避免回吐）
 export const BE_CUSHION_ATR = 0.05;
 
+// 近端统计少于该笔数时只作参考：单笔净 R 的标准差约 1R，100 笔时 95% 区间仍有约 ±0.2R
+export const PATTERN_STATS_MIN_N = 100;
+
+// 逐根推进一笔持仓，本根平仓时返回 true。成交假设：
+// 1) 先判止损；开盘已跳空越过止损时按开盘价成交，而不是按止损价
+// 2) 触达 TP1 后止损移到保本（beOffset 为盈利侧缓冲）。同一根内的先后按常用路径假设：
+//    阳线 开→低→高→收，阴线 开→高→低→收。收盘逆持仓方向的 K 线先到 TP1 再回落，
+//    逆向极值够到保本位就按保本离场；顺向收盘的 K 线逆向极值在 TP1 之前，不算
+// 3) 再判 TP2；开盘已跳空越过 TP2 时按开盘价成交
+export function stepOrder(o, bar, i, beOffset) {
+  const d = o.dir;
+  const adv = d > 0 ? bar.l : bar.h;
+  const fav = d > 0 ? bar.h : bar.l;
+  const close = (status, px) => {
+    o.status = status;
+    o.exitI = i;
+    o.exitPx = px;
+    return true;
+  };
+  if (d * (adv - o.sl) <= 0) {
+    return close(o.breakeven ? 'be' : 'sl', d * (bar.o - o.sl) <= 0 ? bar.o : o.sl);
+  }
+  if (!o.hitTp1 && d * (fav - o.tp1) >= 0) {
+    o.hitTp1 = true;
+    o.hitTp1I = i;
+    o.breakeven = true;
+    o.sl = o.entry + d * (beOffset || 0);
+    if (d * (bar.c - bar.o) < 0 && d * (adv - o.sl) <= 0) return close('be', o.sl);
+  }
+  if (d * (fav - o.tp2) >= 0) {
+    return close('tp2', d * (bar.o - o.tp2) >= 0 ? bar.o : o.tp2);
+  }
+  return false;
+}
+
+// 单笔往返成本（价格单位）：品种在 MARKETS.patternCost 里给固定点差 px 与按价格比例的手续费 pct
+export function tradeCostPx(entry, market) {
+  const c = ((market || (mkt && mkt())) || {}).patternCost || {};
+  return (Number(c.px) || 0) + (Number(c.pct) || 0) * (Number(entry) || 0);
+}
+
+// 单笔净盈亏（R = 初始止损距离）。两档止盈按 TP1 平半仓、余仓随保本 / TP2 / 反手离场计算，再扣往返成本
+export function tradeR(tr, costPx) {
+  const risk = Math.abs(tr.entry - tr.origSl);
+  if (!(risk > 0) || tr.exitPx == null || !Number.isFinite(tr.exitPx)) return null;
+  const fullR = tr.dir * (tr.exitPx - tr.entry) / risk;
+  const tp1R = tr.dir * (tr.tp1 - tr.entry) / risk;
+  const gross = tr.hitTp1 ? 0.5 * tp1R + 0.5 * fullR : fullR;
+  return gross - (Number(costPx) || 0) / risk;
+}
+
+// 已平仓订单统计：胜 = 扣成本后净 R > 0；avgR 为每笔净 R 期望，ciLo / ciHi 为 95% 区间
+export function summarizeTrades(history, market) {
+  const rs = [];
+  let tp1Hits = 0;
+  let tp2Hits = 0;
+  let beHits = 0;
+  for (let i = 0; i < (history || []).length; i++) {
+    const tr = history[i];
+    if (tr.hitTp1) tp1Hits++;
+    if (tr.status === 'tp2') tp2Hits++;
+    else if (tr.status === 'be') beHits++;
+    const r = tradeR(tr, tradeCostPx(tr.entry, market));
+    if (r != null) rs.push(r);
+  }
+  const n = rs.length;
+  const wins = rs.filter((r) => r > 0).length;
+  const avgR = n ? rs.reduce((s, v) => s + v, 0) / n : null;
+  let rSe = null;
+  if (n >= 2) {
+    const varR = rs.reduce((s, v) => s + (v - avgR) * (v - avgR), 0) / (n - 1);
+    rSe = Math.sqrt(varR / n);
+  }
+  return {
+    total: n,
+    wins: wins,
+    losses: n - wins,
+    tp1Hits: tp1Hits,
+    tp2Hits: tp2Hits,
+    beHits: beHits,
+    winRate: n ? wins / n : null,
+    avgR: avgR,
+    rSe: rSe,
+    ciLo: rSe != null ? avgR - 1.96 * rSe : null,
+    ciHi: rSe != null ? avgR + 1.96 * rSe : null,
+    enough: n >= PATTERN_STATS_MIN_N,
+    minN: PATTERN_STATS_MIN_N,
+  };
+}
+
 // 低延迟 Range Filter 参数与双向限幅结构止损（与 TP1 保持 1:1 盈亏比）
 const RF_PERIOD = 14;
 const RF_MULT = 1.6;
@@ -71,7 +161,7 @@ export function formatSessionMults(sess) {
   return 'SL×' + f(s.slMult) + ' | TP1×' + f(s.tp1Mult) + ' | TP2×' + f(s.tp2Mult);
 }
 
-function wilderAtrSeries(klines, period) {
+export function wilderAtrSeries(klines, period) {
   period = period || 14;
   const n = klines.length;
   const out = new Array(n).fill(null);
@@ -451,7 +541,7 @@ function emptyPlan(nowMs, mode, why) {
     chopFiltered: false,
     marks: [],
     history: [],
-    stats: { total: 0, wins: 0, tp1Hits: 0, tp2Hits: 0, losses: 0, winRate: null },
+    stats: summarizeTrades([]),
     pnlPct: null,
     pnlPts: null,
     lastPx: null,
@@ -573,26 +663,9 @@ function computeXaudzPlan(klines, ticker, now) {
 
   for (let i = 0; i <= end; i++) {
     const bar = klines[i];
-    if (active) {
-      const stopHit = active.dir > 0 ? bar.l <= active.sl : bar.h >= active.sl;
-      if (stopHit) {
-        Object.assign(active, { status: active.breakeven ? 'be' : 'sl', exitI: i, exitPx: active.sl });
-        history.push(active);
-        active = null;
-      } else {
-        const favorable = active.dir > 0 ? bar.h : bar.l;
-        if (!active.hitTp1 && active.dir * (favorable - active.tp1) >= 0) {
-          active.hitTp1 = true;
-          active.hitTp1I = i;
-          active.breakeven = true;
-          active.sl = active.entry;
-        }
-        if (active.dir * (favorable - active.tp2) >= 0) {
-          Object.assign(active, { status: 'tp2', exitI: i, exitPx: active.tp2 });
-          history.push(active);
-          active = null;
-        }
-      }
+    if (active && stepOrder(active, bar, i, 0)) {
+      history.push(active);
+      active = null;
     }
 
     const setup = setupByIndex.get(i);
@@ -610,12 +683,7 @@ function computeXaudzPlan(klines, ticker, now) {
   const lastClosed = history.at(-1) || null;
   const lastPx = ticker?.last > 0 && Number.isFinite(ticker.last) ? ticker.last : klines.at(-1).c;
   const pnlPts = active ? active.dir * (lastPx - active.entry) : null;
-  const tp1Hits = history.filter((order) => order.hitTp1).length;
-  const wins = history.filter((order) => {
-    if (order.hitTp1 || order.status === 'tp2' || order.status === 'be') return true;
-    if (order.status === 'flip') return order.dir * (order.exitPx - order.entry) > 0;
-    return false;
-  }).length;
+  const stats = summarizeTrades(history);
   const label = active
     ? (active.dir > 0 ? '做多' : '做空') + ' · 开 ' + px(active.entry)
     : '等待信号';
@@ -625,15 +693,10 @@ function computeXaudzPlan(klines, ticker, now) {
     ...pack,
     ok: true,
     sig: ['xaudz', klines[end].t, active?.id, active?.hitTp1, active?.breakeven, lastClosed?.status].join('|'),
-    label, rfSignal, active, lastClosed, history, pnlPts, lastPx,
+    label, rfSignal, active, lastClosed, history, pnlPts, lastPx, stats,
     pnlPct: active ? (pnlPts / active.entry) * 100 : null,
     orderSession: active?.session || pack.session,
     marks: marks.slice(-5),
-    stats: {
-      total: history.length, wins, tp1Hits, losses: history.length - wins,
-      tp2Hits: history.filter((order) => order.status === 'tp2').length,
-      winRate: history.length ? wins / history.length : null,
-    },
   };
 }
 
@@ -674,64 +737,14 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
     const rfD = rf.dir[i];
 
     // 1. 先检查当前持仓是否触发止损 / TP1（自动移动保本）/ TP2
-    if (active) {
-      if (active.dir > 0) {
-        if (k.l <= active.sl) {
-          active.status = active.breakeven ? 'be' : 'sl';
-          active.exitI = i;
-          active.exitPx = active.sl;
-          lastClosed = active;
-          history.push(active);
-          if (!active.hitTp1) {
-            if (isStrict) coolUntil = i + 2;
-            else if (mode === 'safe') coolUntil = i + 1;
-          }
-          active = null;
-        } else {
-          if (!active.hitTp1 && k.h >= active.tp1) {
-            active.hitTp1 = true;
-            active.hitTp1I = i;
-            active.breakeven = true;
-            active.sl = active.entry + active.atr * BE_CUSHION_ATR;
-          }
-          if (k.h >= active.tp2) {
-            active.status = 'tp2';
-            active.exitI = i;
-            active.exitPx = active.tp2;
-            lastClosed = active;
-            history.push(active);
-            active = null;
-          }
-        }
-      } else {
-        if (k.h >= active.sl) {
-          active.status = active.breakeven ? 'be' : 'sl';
-          active.exitI = i;
-          active.exitPx = active.sl;
-          lastClosed = active;
-          history.push(active);
-          if (!active.hitTp1) {
-            if (isStrict) coolUntil = i + 2;
-            else if (mode === 'safe') coolUntil = i + 1;
-          }
-          active = null;
-        } else {
-          if (!active.hitTp1 && k.l <= active.tp1) {
-            active.hitTp1 = true;
-            active.hitTp1I = i;
-            active.breakeven = true;
-            active.sl = active.entry - active.atr * BE_CUSHION_ATR;
-          }
-          if (k.l <= active.tp2) {
-            active.status = 'tp2';
-            active.exitI = i;
-            active.exitPx = active.tp2;
-            lastClosed = active;
-            history.push(active);
-            active = null;
-          }
-        }
+    if (active && stepOrder(active, k, i, active.atr * BE_CUSHION_ATR)) {
+      lastClosed = active;
+      history.push(active);
+      if (active.status === 'sl') {
+        if (isStrict) coolUntil = i + 2;
+        else if (mode === 'safe') coolUntil = i + 1;
       }
+      active = null;
     }
 
     // 统一风控：未触达 TP1 前严禁反向信号提前割肉平仓；仅触达 TP1 锁利后遇反向合格信号才锁利反手
@@ -1055,36 +1068,10 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
   const usedSess = active ? active.session : liveSess;
   const multText = formatSessionMults(usedSess);
 
-  // 窗口内已平仓订单统计（触达 TP1 或平仓盈利均计为胜）
-  let wins = 0;
-  let tp1Hits = 0;
-  let tp2Hits = 0;
-  let losses = 0;
-  for (let i = 0; i < history.length; i++) {
-    const tr = history[i];
-    if (tr.hitTp1) tp1Hits++;
-    if (tr.status === 'tp2') { tp2Hits++; wins++; }
-    else if (tr.status === 'be') wins++;
-    else if (tr.status === 'flip') {
-      const rem = tr.dir > 0 ? (tr.exitPx - tr.entry) : (tr.entry - tr.exitPx);
-      if (tr.hitTp1 || rem > 0) wins++;
-      else losses++;
-    } else if (tr.hitTp1) {
-      // 经典/防追顶档：先触达 TP1 后才回落止损的，分批策略下视为 TP1 达标
-      wins++;
-    } else {
-      losses++;
-    }
-  }
-  const totalClosed = history.length;
-  const stats = {
-    total: totalClosed,
-    wins: wins,
-    tp1Hits: tp1Hits,
-    tp2Hits: tp2Hits,
-    losses: losses,
-    winRate: totalClosed > 0 ? (wins / totalClosed) : null,
-  };
+  // 窗口内已平仓订单统计：按 TP1 平半仓口径、扣往返成本后的净 R
+  const stats = summarizeTrades(history);
+  const totalClosed = stats.total;
+  const wins = stats.wins;
 
   let rfSignal = chopFiltered ? '震荡过滤 · 观望' : '观望等待';
   if (active) {

@@ -8,9 +8,9 @@
 
 ## 最新更新
 
-### 2026-11-20
+### 2026-12-01
 
-滚轮放大主图时，价格轴按可见 K 线的最高价和最低价自动调整，减少上下留白。详见[发布说明](docs/releases/release-notes.md)。
+形态开单浮窗改为显示扣成本后的每笔期望（R）、95% 区间和样本数，新增「回测检验」一行，读取离线回测的样本外结论。新增 `tools/pattern-backtest/` 离线回测工具。成交按更保守的口径计算：跳空越过止损按开盘价成交，触达 TP1 后同一根回落到保本也算离场。详见[发布说明](docs/releases/release-notes.md)。
 
 ## 快速开始
 
@@ -42,6 +42,7 @@ node serve.js
 | `serve.js` | 本地静态服务，并转发 TradFi / 永续 REST 与 WebSocket |
 | `server.js` | Gate.io CFD 公共行情 MCP，走标准输入输出，给其它工具查询用 |
 | `tests/` | 指标数学、随机漫步基准、样本外种子对照与基线回归；根目录执行 `node tests/run-all.mjs` |
+| `tools/pattern-backtest/` | 形态开单离线回测：拉取 Gate 历史 K 线，与随机入场基线做样本外对照，结论写入 `src/indicators/pattern-validation.js` |
 | `docs/optimization-backlog.md` | 2026-08-27 审查清单与落地状态 |
 | `memory/*.png` | README 引用的界面截图。日记 Markdown 与临时校验脚本不入库 |
 
@@ -61,7 +62,7 @@ node serve.js
 | `src/net/` `src/view/` `src/ui/` | REST/WS、绘图、交互绑定 | 否 |
 | `src/main.js` | 事件绑定与启动序列，挂 `window.__goldTest` | 否 |
 
-前四层可以直接 `import` 进 Node 做单元测试，`tests/` 就是这么用的。`trade/` 及以下会间接引入 DOM，只能经浏览器测。
+前四层可以直接 `import` 进 Node 做单元测试，`tests/` 和 `tools/pattern-backtest/` 都是这么用的。`trade/` 及以下会间接引入 DOM，只能经浏览器测。
 
 `src/view/` 与 `src/trade/` 之间存在循环引用——业务逻辑直接调渲染函数是原有设计，拆分时按原样保留。ES 模块对函数声明的循环引用是安全的。
 
@@ -71,6 +72,16 @@ node serve.js
 node tests/run-all.mjs                  # 数学口径 + 噪声基准 + 样本外对照
 WITH_BROWSER=1 node tests/run-all.mjs   # 追加基线回归（需要本机 Chrome）
 ```
+
+改动形态开单的识别条件、过滤阈值或止损止盈后，还要跑离线回测：
+
+```bash
+node tools/pattern-backtest/fetch.mjs          # 拉取或增量更新 K 线缓存（存在 tools/pattern-backtest/data/，不入库）
+node tools/pattern-backtest/run.mjs            # 各品种 × 周期 × 档位的训练段、测试段与随机基线
+node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「回测检验」读取的结论文件
+```
+
+回测直接调用页面上的 `computePatternPlan`，按时间先后逐根推进。数据前 60% 为训练段，后 40% 为测试段。每笔盈亏按 R 计（R 为初始止损距离），TP1 平半仓，再扣除 `MARKETS.patternCost` 的往返成本。随机基线使用相同的止损止盈和成本，只把开仓时点和方向换成随机。某个组合判为通过，需要同时满足：两段的每笔净 R 都大于 0，都高于同段随机基线，测试段至少 100 笔，且测试段优势超过 2 个标准误。改动参数后，至少两个组合通过才算有效，此前已通过的组合也不能变差。浮窗里的「近端胜率」只统计当前加载的 180–480 根，通常只有十几笔，不能用来比较参数好坏。
 
 `tests/_baseline/snapshot.json` 锁定了 33 个场景下全部 `compute*` 与 `judge` 的输出。确实要改变行为时，用 `node tests/_baseline/record.mjs` 重录并 review 差异。基线走 `window.__goldTest`，与内部结构无关，重构时不必改动。Chrome 路径可用 `CHROME_PATH` 覆盖。
 

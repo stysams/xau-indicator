@@ -2178,6 +2178,7 @@ html[data-color="cn"] .pat-panel {
   text-underline-offset: 3px;
 }
 .pat-val.is-warn { color: var(--pat-gold); }
+.pat-val.pat-stat { font-size: 11.5px; cursor: help; }
 .pat-val.is-muted { color: var(--pat-muted); font-weight: 600; }
 .pat-dot {
   width: 11px;
