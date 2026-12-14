@@ -4,6 +4,7 @@ import { analyzeBoll, bollMacdSignal } from '../indicators/boll.js';
 import { getBox } from '../indicators/box.js';
 import { getDiv3, guideLine } from '../indicators/div3.js';
 import { getPatSr } from '../indicators/pattern-sr.js';
+import { getPoc } from '../indicators/poc.js';
 import { STACK_GLOSS, STACK_TFS, getStack, stackKindText, stackSame, stackTrend } from '../indicators/stack.js';
 import { getSuperTrend } from '../indicators/supertrend.js';
 import { judge } from '../judge/judge.js';
@@ -16,6 +17,7 @@ import { bollSt } from '../ui/indicator-menu.js';
 import { renderPatternPanel } from '../ui/pattern-float.js';
 import { paintChart } from './chart.js';
 import { openSignalView, renderFastPanel } from './trade-overlay.js';
+import { chartSlice } from './viewport.js';
 
 export const QUOTE_MTF_TFS = [
   { id: '1m', name: '1分' },
@@ -159,6 +161,41 @@ export function renderBoxStatus(klines) {
     '<span>上沿 <b>' + b.topTouches + '</b> 次 · 下沿 <b>' + b.botTouches + '</b> 次</span>' +
     extHtml + targetHtml + track +
     '<span>' + (b.pos == null ? b.posLab : (b.posLab + ' ' + Math.round(b.pos * 100) + '%')) + '</span>';
+}
+
+export function renderPocStatus(klines, viewOpt) {
+  const el = $('pocStatus');
+  if (!el) return;
+  if (!state.ind.poc) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  el.hidden = false;
+  const src = klines || [];
+  const view = viewOpt || (src.length ? chartSlice(src) : null);
+  const p = getPoc(src, view);
+  if (!p.ok) {
+    el.innerHTML = '<span>' + p.why + '</span>';
+    return;
+  }
+  const cls = p.dir > 0 ? 'up' : (p.dir < 0 ? 'dn' : 'mid');
+  const atrTxt = p.atrv ? (' · <b>' + (p.vaHeight / p.atrv).toFixed(1) + '</b> ATR') : '';
+  const distTxt = (p.lastPx != null && p.poc != null) ? px(Math.abs(p.lastPx - p.poc)) : '--';
+  const posPct = p.vaPos == null ? null : Math.max(0, Math.min(1, p.vaPos)) * 100;
+  const track = posPct == null
+    ? ''
+    : '<span class="box-track" aria-hidden="true"><i class="box-dot" style="left:' + posPct.toFixed(1) + '%"></i></span>';
+  const prevHtml = p.prevPoc == null
+    ? ''
+    : ('<span>' + (p.prevNaked ? '未回测昨POC' : '昨POC') + ' <b>' + px(p.prevPoc) + '</b></span>');
+  el.innerHTML =
+    '<i class="box-flag ' + cls + '">' + p.statusLab + '</i>' +
+    '<span><b>' + p.weightLab + '</b> · ' + p.modeLab + ' <b>' + p.barCount + '</b> 根</span>' +
+    '<span>POC <b>' + px(p.poc) + '</b>（距现价 <b>' + distTxt + '</b>）</span>' +
+    '<span>70%价值区 <b>' + px(p.val) + '</b>–<b>' + px(p.vah) + '</b></span>' +
+    '<span>区宽 <b>' + px(p.vaHeight) + '</b>' + atrTxt + '</span>' +
+    prevHtml + track;
 }
 
 export function renderDiv3State(klines) {
@@ -333,6 +370,7 @@ export function renderHeavy(klines) {
   renderStackBar();
   renderStState(klines);
   renderBoxStatus(klines);
+  renderPocStatus(klines);
   renderDiv3State(klines);
   renderPatSrState(klines);
   const t = state.ticker;

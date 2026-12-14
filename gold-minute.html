@@ -233,6 +233,7 @@ try {
                 <button type="button" class="sw" role="menuitemcheckbox" data-ind="stack" aria-pressed="false" aria-checked="false" title="套轨：1小时定性、15分许可、5分与1分扳机。只输出顺势回中、套轨开口、宽轨收回。正在走的1分只预备。开启后可分别控制主图四周期轨道和信号标记，左侧套轨因子仍单独勾选"><i class="stack-c"></i>套轨</button>
                 <button type="button" class="sw" role="menuitemcheckbox" data-ind="hkld" aria-pressed="false" aria-checked="false" title="高空低多：15 分钟定高低结构，5 分钟细化位置。震荡里在相对高位标空、相对低位标多。15 分钟还在中部时，本图近端高低不加票。收盘越过 15 分钟前高或跌破前低，按突破反转。影线收回仍按高空低多。只画位置，不是下单指令。左侧因子仍单独勾选"><i class="hkld-c"></i>高空低多</button>
                 <button type="button" class="sw" role="menuitemcheckbox" data-ind="box" aria-pressed="false" aria-checked="false" title="箱体震荡：摆动高低点按 ATR 容差聚类，上下沿各有两次以上触碰才画箱体。框出上沿、下沿、中轴与触碰点，收盘越过边缘一定幅度记为上破或下破。回看根数可调。只画结构，不是下单指令"><i class="box-c"></i>箱体震荡</button>
+                <button type="button" class="sw" role="menuitemcheckbox" data-ind="poc" aria-pressed="false" aria-checked="false" title="POC 筹码分布（控制点）：统计区间内权重最大的单一价格水平 POC 与 70% 价值区间 VAH/VAL；永续合约按真实成交量加权，黄金 CFD 无成交量时自动退化为时间停留分布（TPO POC）。只描述筹码与停留密集区，不是下单指令"><i class="poc-c"></i>POC筹码</button>
                 <button type="button" class="sw" role="menuitemcheckbox" data-ind="fib" aria-pressed="false" aria-checked="false" title="斐波那契：可自动选择摆动，也可指定低点到高点或高点到低点；扩展可独立显示 1.272 / 1.618。左侧因子仍单独勾选"><i class="fib-c"></i>斐波那契</button>
                 <button type="button" class="sw" role="menuitemcheckbox" data-ind="st" aria-pressed="false" aria-checked="false" title="超级趋势：以 ATR 包络做趋势跟踪。多头段线在价格下方为绿，空头段线在价格上方为红，收盘穿越才换向，换向处标转多或转空。周期与倍数可调。滞后于反转，震荡里会来回换向，只描述趋势方向，不是下单指令"><i class="st-c"></i>超级趋势</button>
                 <button type="button" class="sw" role="menuitemcheckbox" data-ind="div3" aria-pressed="false" aria-checked="false" title="三维背离：MACD、KDJ、RSI 在 5 根内同时背离才标记。底背离是后一段价格更低而三个指标没有更低，顶背离相反。金叉或死叉才触发。正在走的那根只标预备。左侧因子仍单独勾选。只描述动能不确认，不是下单指令"><i class="div3-c"></i>三维背离</button>
@@ -399,6 +400,22 @@ try {
           </div>
           <span class="hint-wide">摆动点按 ATR 容差聚类 · 上下沿各需两次以上触碰 · 有三组以上平行锚点才画斜向通道 · 破位后投影一倍箱高目标</span>
         </div>
+        <div class="toolbar sub-toolbar" id="pocBar" hidden>
+          <span class="lab">POC区间</span>
+          <div class="seg" role="group" aria-label="POC 统计区间">
+            <button type="button" data-poc-mode="vis" aria-pressed="true" title="按当前主图可见视窗 K 线统计（VRVP）">可视</button>
+            <button type="button" data-poc-mode="day" aria-pressed="false" title="按当前交易日统计，并在多日样本下标出前日 POC / 未回测 Naked POC">日内</button>
+            <button type="button" data-poc-mode="60" aria-pressed="false" title="固定回看最近 60 根 K 线">60</button>
+            <button type="button" data-poc-mode="120" aria-pressed="false" title="固定回看最近 120 根 K 线">120</button>
+            <button type="button" data-poc-mode="180" aria-pressed="false" title="固定回看最近 180 根 K 线">180</button>
+          </div>
+          <span class="lab">分档</span>
+          <div class="seg" role="group" aria-label="POC 价格分桶档数">
+            <button type="button" data-poc-bins="24" aria-pressed="true" title="24 档价格分桶，筹码轮廓更聚合清晰">24</button>
+            <button type="button" data-poc-bins="48" aria-pressed="false" title="48 档价格分桶，局部高低量节点更细腻">48</button>
+          </div>
+          <span class="hint-wide">永续按成交量加权（Volume POC），黄金无量自动退化为时间停留（TPO POC） · 高亮实线 POC · 虚线 70% 价值区 VAH/VAL</span>
+        </div>
         <div class="toolbar sub-toolbar" id="div3Bar" hidden>
           <span class="lab">三维背离</span>
           <span class="hint-wide">主图三种虚线是 MACD / KDJ / RSI 各自最近一段比较，左上角 M、K、R 标出是否背离。三项在 5 根内同时背离才画三维标记</span>
@@ -442,6 +459,7 @@ try {
         </div>
         <div class="subbar" id="bollStatus" hidden></div>
         <div class="subbar" id="boxStatus" hidden></div>
+        <div class="subbar" id="pocStatus" hidden></div>
         <div class="toolbar sub-toolbar" id="stackDrawBar" hidden>
           <span class="lab">套轨绘图</span>
           <div class="seg" role="group" aria-label="套轨主图绘图">

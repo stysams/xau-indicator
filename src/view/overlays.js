@@ -1544,3 +1544,126 @@ export function drawPatSr(svg, pack, xIndex, y, xRight, plotTop, plotBottom, las
 
   svg.appendChild(gRoot);
 }
+
+export function drawPoc(svg, pack, xIndex, y, xRight, plotTop, plotBottom, lo, hi) {
+  if (!pack || !pack.ok || pack.poc == null) return;
+  const topBound = Number.isFinite(plotTop) ? plotTop : PAD.t;
+  const botBound = Number.isFinite(plotBottom) ? plotBottom : 374;
+  if (botBound <= topBound + 4) return;
+
+  const gRoot = svgEl('g', { class: 'poc-overlay', 'data-poc-weight': pack.weightMode || '' });
+  const tip = svgEl('title', {});
+  tip.textContent = pack.why || pack.label || 'POC筹码';
+  gRoot.appendChild(tip);
+
+  const rawStart = pack.startI >= 0 ? xIndex(pack.startI) : PAD.l;
+  const xStart = Math.max(PAD.l, Math.min(xRight - 16, Number.isFinite(rawStart) ? rawStart : PAD.l));
+
+  // 1) 70% 价值区间 [VAL, VAH] 背景浅带
+  if (pack.val != null && pack.vah != null && pack.vah >= lo && pack.val <= hi) {
+    const yVah = Math.max(topBound, Math.min(botBound, y(pack.vah)));
+    const yVal = Math.max(topBound, Math.min(botBound, y(pack.val)));
+    const bandTop = Math.min(yVah, yVal);
+    const bandH = Math.abs(yVal - yVah);
+    if (bandH >= 1) {
+      gRoot.appendChild(svgEl('rect', {
+        x: xStart.toFixed(1),
+        y: bandTop.toFixed(1),
+        width: Math.max(2, xRight - xStart).toFixed(1),
+        height: bandH.toFixed(1),
+        fill: 'var(--accent)',
+        opacity: '.055',
+      }));
+    }
+  }
+
+  // 2) 右侧贴边横向筹码/停留分布柱
+  const maxBarW = Math.min(92, Math.max(44, (xRight - PAD.l) * 0.105));
+  const gBins = svgEl('g', { class: 'poc-bins' });
+  (pack.bins || []).forEach((b) => {
+    if (!b || !(b.ratio > 0) || b.hi < lo || b.lo > hi) return;
+    const yHi = Math.max(topBound, Math.min(botBound, y(b.hi)));
+    const yLo = Math.max(topBound, Math.min(botBound, y(b.lo)));
+    const rawTop = Math.min(yHi, yLo);
+    const rawH = Math.abs(yLo - yHi);
+    if (rawH < 0.6) return;
+    const gap = rawH >= 4 ? 0.7 : (rawH >= 2.2 ? 0.35 : 0);
+    const rectY = rawTop + gap / 2;
+    const rectH = Math.max(0.6, rawH - gap);
+    const w = Math.max(1.8, b.ratio * maxBarW);
+    const fill = b.isPoc ? 'var(--accent-2)' : (b.inVa ? 'var(--accent)' : 'var(--ink-3)');
+    const op = b.isPoc ? '.44' : (b.inVa ? '.23' : '.13');
+    const attrs = {
+      x: (xRight - w).toFixed(1),
+      y: rectY.toFixed(1),
+      width: w.toFixed(1),
+      height: rectH.toFixed(1),
+      fill: fill,
+      opacity: op,
+      rx: '1',
+    };
+    if (b.isPoc) {
+      attrs.stroke = 'var(--accent-2)';
+      attrs['stroke-width'] = '.75';
+    }
+    gBins.appendChild(svgEl('rect', attrs));
+  });
+  gRoot.appendChild(gBins);
+
+  // 3) POC 控制线、VAH / VAL 价值区边界与可选前日 POC
+  const placedY = [];
+  function placeLabelY(prefY) {
+    let cand = Math.max(topBound + 10, Math.min(botBound - 4, prefY));
+    for (let guard = 0; guard < 5; guard++) {
+      const hit = placedY.find((py) => Math.abs(py - cand) < 11);
+      if (hit == null) break;
+      cand = cand <= hit ? cand - 11 : cand + 11;
+      cand = Math.max(topBound + 10, Math.min(botBound - 4, cand));
+    }
+    placedY.push(cand);
+    return cand;
+  }
+
+  function addLevelLine(price, labelTxt, stroke, width, dash, op, bold) {
+    if (price == null || !Number.isFinite(price) || price < lo || price > hi) return;
+    const yy = y(price);
+    if (yy < topBound - 0.5 || yy > botBound + 0.5) return;
+    gRoot.appendChild(svgEl('line', {
+      x1: xStart.toFixed(1),
+      x2: xRight.toFixed(1),
+      y1: yy.toFixed(1),
+      y2: yy.toFixed(1),
+      stroke: stroke,
+      'stroke-width': width,
+      'stroke-dasharray': dash || '',
+      opacity: op,
+    }));
+    const ly = placeLabelY(yy - 4);
+    const lab = svgEl('text', {
+      x: (xRight - 4).toFixed(1),
+      y: ly.toFixed(1),
+      fill: stroke,
+      'font-size': bold ? '10.5' : '10',
+      'font-weight': bold ? '750' : '650',
+      'font-family': 'var(--font)',
+      'text-anchor': 'end',
+      stroke: 'var(--bg)',
+      'stroke-width': '3',
+      'paint-order': 'stroke',
+      opacity: bold ? '.96' : '.86',
+    });
+    lab.textContent = labelTxt + ' ' + px(price);
+    gRoot.appendChild(lab);
+  }
+
+  addLevelLine(pack.poc, 'POC', 'var(--accent-2)', '1.65', '', '.92', true);
+  addLevelLine(pack.vah, 'VAH', 'var(--accent)', '1.15', '4 3', '.76', false);
+  addLevelLine(pack.val, 'VAL', 'var(--accent)', '1.15', '4 3', '.76', false);
+  if (pack.prevPoc != null) {
+    const prevColor = pack.prevNaked ? 'var(--warn)' : 'var(--ink-3)';
+    const prevLab = pack.prevNaked ? '裸昨POC' : '昨POC';
+    addLevelLine(pack.prevPoc, prevLab, prevColor, pack.prevNaked ? '1.3' : '1', pack.prevNaked ? '6 3' : '2 4', pack.prevNaked ? '.85' : '.58', pack.prevNaked);
+  }
+
+  svg.appendChild(gRoot);
+}

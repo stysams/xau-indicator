@@ -9,6 +9,7 @@ import { getPatSr, normalizePatSrSide, normalizePatSrSource } from './indicators
 import { getPatternPlan } from './indicators/pattern.js';
 import { getBox } from './indicators/box.js';
 import { getDiv3 } from './indicators/div3.js';
+import { getPoc, normalizePocBins, normalizePocMode } from './indicators/poc.js';
 import { getSmc } from './indicators/smc.js';
 import { formatManualSr, getManualSr, getSr, parseManualSr } from './indicators/sr.js';
 import { getStack } from './indicators/stack.js';
@@ -376,6 +377,27 @@ document.querySelectorAll('button[data-box-len]').forEach((b) => {
     renderHeavy(klines);
   });
 });
+function onPocParamChange() {
+  saveInd();
+  syncIndButtons();
+  state.chartScale = null;
+  state._pocKey = '';
+  const klines = barsForChart();
+  drawChart(klines, state.ticker, state.hover);
+  renderHeavy(klines);
+}
+document.querySelectorAll('button[data-poc-mode]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.pocMode = normalizePocMode(b.dataset.pocMode);
+    onPocParamChange();
+  });
+});
+document.querySelectorAll('button[data-poc-bins]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.pocBins = normalizePocBins(b.dataset.pocBins);
+    onPocParamChange();
+  });
+});
 function onFibParamChange() {
   saveInd();
   syncIndButtons();
@@ -723,6 +745,7 @@ window.__goldTest = {
     state._fibKey = '';
     state._stKey = '';
     state._boxKey = '';
+    state._pocKey = '';
     state._div3Key = '';
     state.viewCount = null;
     state.viewEnd = null;
@@ -813,6 +836,7 @@ window.__goldTest = {
   },
   collectSignals: (kl) => collectSignalEvents(kl || barsForChart()),
   patSr: (kl) => getPatSr(kl || barsForChart()),
+  poc: (kl, view) => getPoc(kl || barsForChart(), view),
   patternPlan: (kl, tk) => getPatternPlan(kl || barsForChart(), tk !== undefined ? tk : state.ticker),
   pushFastMark: (t, dir) => {
     state.fastMarks = (state.fastMarks || []).concat([{ t: Number(t), dir: Number(dir) || 1 }]).slice(-12);

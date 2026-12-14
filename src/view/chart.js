@@ -9,6 +9,7 @@ import { getHold } from '../indicators/hold.js';
 import { getHs, hsNeckAt } from '../indicators/hs.js';
 import { getPatSr } from '../indicators/pattern-sr.js';
 import { getPatternPlan } from '../indicators/pattern.js';
+import { getPoc } from '../indicators/poc.js';
 import { getPb } from '../indicators/pb.js';
 import { getSmc } from '../indicators/smc.js';
 import { getManualSr, getSr, manualSrSignature, srTitle } from '../indicators/sr.js';
@@ -19,7 +20,8 @@ import { $, H, PAD, W, state } from '../state.js';
 import { simOpenOrders } from '../trade/sim.js';
 import { bollDash, bollSt, syncManualSrUi } from '../ui/indicator-menu.js';
 import { drawOscPanes, findPane, oscLayout, paneY } from './osc.js';
-import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawPatSr, drawPatternPlan, drawPbSetup, drawTrapSetup } from './overlays.js';
+import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawPatSr, drawPatternPlan, drawPbSetup, drawPoc, drawTrapSetup } from './overlays.js';
+import { renderPocStatus } from './panels.js';
 import { drawSignalRail } from './signal-rail.js';
 import { bollAreaD, lineD, lineSegD, svgEl } from './svg.js';
 import { drawFastOverlay, drawSimOverlay, openFastTrade, placeFastTags } from './trade-overlay.js';
@@ -69,6 +71,7 @@ export function drawChart(klines, ticker, hover) {
   const fib = state.ind.fib ? getFib(klines) : null;
   const stPack = state.ind.st ? getSuperTrend(klines) : null;
   const box = state.ind.box ? getBox(klines) : null;
+  const poc = state.ind.poc ? getPoc(klines, view) : null;
   const div3 = state.ind.div3 ? getDiv3(klines) : null;
   const pattern = state.ind.pattern ? getPatternPlan(klines, ticker) : null;
   let lo = Infinity, hi = -Infinity;
@@ -255,6 +258,10 @@ export function drawChart(klines, ticker, hover) {
         }
       });
     }
+  }
+  if (poc && poc.ok && poc.val != null && poc.vah != null) {
+    lo = Math.min(lo, poc.val);
+    hi = Math.max(hi, poc.vah);
   }
   const plotW = W - PAD.l - PAD.r;
   const osc = oscLayout();
@@ -480,6 +487,12 @@ export function drawChart(klines, ticker, hover) {
 
   if (box && box.ok) {
     drawBox(svg, box, xi, y, W - PAD.r);
+  }
+  if (poc && poc.ok) {
+    drawPoc(svg, poc, xi, y, W - PAD.r, PAD.t, plotBottom, lo, hi);
+  }
+  if (state.ind.poc) {
+    renderPocStatus(klines, view);
   }
   if (div3 && div3.ok) {
     drawDiv3(svg, div3, xi, y, view, W - PAD.r);

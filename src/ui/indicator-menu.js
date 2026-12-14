@@ -2,6 +2,7 @@ import { n } from '../core/format.js';
 import { rsi } from '../core/math.js';
 import { barsForChart } from '../net/rest.js';
 import { normalizeFibMode } from '../indicators/fib.js';
+import { POC_BINS, POC_MODES, normalizePocBins, normalizePocMode } from '../indicators/poc.js';
 import { normalizePatSrSide, normalizePatSrSource } from '../indicators/pattern-sr.js';
 import { normalizePatternMode } from '../indicators/pattern.js';
 import { AVERAGE_KINDS, AVERAGE_TFS, averageLineId, normalizeAverageLines } from '../indicators/moving-average.js';
@@ -10,12 +11,12 @@ import { $, state } from '../state.js';
 import { applyFastPos } from './fast-float.js';
 import { applyPatternPos, renderPatternPanel } from './pattern-float.js';
 import { drawChart, wrap } from '../view/chart.js';
-import { renderBollStatus, renderBoxStatus, renderDiv3State, renderHeavy, renderPatSrState, renderStState, renderStackBar } from '../view/panels.js';
+import { renderBollStatus, renderBoxStatus, renderDiv3State, renderHeavy, renderPatSrState, renderPocStatus, renderStState, renderStackBar } from '../view/panels.js';
 import { renderFastPanel } from '../view/trade-overlay.js';
 
 export const IND_KEY = 'gold-minute-ind';
 
-export const IND_KEYS = ['boll', 'smc', 'smcSig', 'stack', 'hkld', 'fib', 'hs', 'sr', 'patSr', 'bounce', 'pull', 'trap', 'hold', 'last', 'hl', 'boll1', 'boll2', 'boll3', 'macd', 'rsi', 'usidx', 'vwap', 'fast', 'pattern', 'st', 'box', 'div3'];
+export const IND_KEYS = ['boll', 'smc', 'smcSig', 'stack', 'hkld', 'fib', 'hs', 'sr', 'patSr', 'bounce', 'pull', 'trap', 'hold', 'last', 'hl', 'boll1', 'boll2', 'boll3', 'macd', 'rsi', 'usidx', 'vwap', 'fast', 'pattern', 'st', 'box', 'div3', 'poc'];
 
 export const IND_MORE = [
   { k: 'hl', lab: '高低' },
@@ -28,6 +29,7 @@ export const IND_MORE = [
   { k: 'stack', lab: '套轨' },
   { k: 'hkld', lab: '高空低多' },
   { k: 'box', lab: '箱体震荡' },
+  { k: 'poc', lab: 'POC筹码' },
   { k: 'fib', lab: '斐波那契' },
   { k: 'st', lab: '超级趋势' },
   { k: 'div3', lab: '三维背离' },
@@ -233,6 +235,8 @@ export function loadInd() {
     if (ST_PERIODS.indexOf(raw.stN) >= 0) state.stN = raw.stN;
     if (ST_MULTS.indexOf(raw.stK) >= 0) state.stK = raw.stK;
     if (BOX_LENS.indexOf(raw.boxLen) >= 0) state.boxLen = raw.boxLen;
+    if (POC_MODES.indexOf(String(raw.pocMode)) >= 0) state.pocMode = normalizePocMode(raw.pocMode);
+    if (POC_BINS.indexOf(Number(raw.pocBins)) >= 0) state.pocBins = normalizePocBins(raw.pocBins);
     if (typeof raw.stackCollapsed === 'boolean') state.stackCollapsed = raw.stackCollapsed;
     if (raw.stackDraw && typeof raw.stackDraw === 'object') {
       STACK_DRAW_KEYS.forEach((k) => {
@@ -252,6 +256,7 @@ export function saveInd() {
     localStorage.setItem(IND_KEY, JSON.stringify(Object.assign({}, state.ind, {
       bollN: state.bollN, bollK: state.bollK, rsiN: state.rsiN, fastBeep: state.fastBeep,
       stN: state.stN, stK: state.stK, boxLen: state.boxLen,
+      pocMode: normalizePocMode(state.pocMode), pocBins: normalizePocBins(state.pocBins),
       averageKind: state.averageKind, averageTf: state.averageTf,
       averageLines: normalizeAverageLines(state.averageLines),
       averageVisibility: Object.assign({}, state.averageVisibility),
@@ -344,6 +349,18 @@ export function syncIndButtons() {
   });
   const boxStatus = $('boxStatus');
   if (boxStatus) boxStatus.hidden = !state.ind.box;
+  const pocBar = $('pocBar');
+  if (pocBar) pocBar.hidden = !state.ind.poc;
+  const pocStatus = $('pocStatus');
+  if (pocStatus) pocStatus.hidden = !state.ind.poc;
+  const pocMode = normalizePocMode(state.pocMode);
+  document.querySelectorAll('button[data-poc-mode]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.pocMode === pocMode));
+  });
+  const pocBins = normalizePocBins(state.pocBins);
+  document.querySelectorAll('button[data-poc-bins]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.pocBins) === pocBins));
+  });
   const fibBar = $('fibBar');
   if (fibBar) fibBar.hidden = !state.ind.fib;
   document.querySelectorAll('button[data-fib-mode]').forEach((b) => {
@@ -457,6 +474,7 @@ export function refreshAfterInd(key) {
   state._fibKey = '';
   state._stKey = '';
   state._boxKey = '';
+  state._pocKey = '';
   state._div3Key = '';
   state._patternKey = '';
   const klines = barsForChart();
@@ -465,6 +483,7 @@ export function refreshAfterInd(key) {
   renderStackBar();
   renderStState(klines);
   renderBoxStatus(klines);
+  renderPocStatus(klines);
   renderDiv3State(klines);
   renderPatSrState(klines);
   renderPatternPanel(klines, state.ticker);

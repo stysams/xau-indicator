@@ -2004,6 +2004,14 @@ body.is-float-drag, body.is-float-drag * {
   background: var(--accent-soft);
   border: 1.5px solid var(--accent);
 }
+.sw .poc-c {
+  width: 14px; height: 11px; border-radius: 1px;
+  background:
+    linear-gradient(90deg, transparent 52%, rgba(23, 108, 107, .36) 52%) 0 1px / 100% 2px no-repeat,
+    linear-gradient(90deg, transparent 15%, var(--accent-2) 15%) 0 4.5px / 100% 2.5px no-repeat,
+    linear-gradient(90deg, transparent 38%, rgba(23, 108, 107, .36) 38%) 0 8.5px / 100% 2px no-repeat;
+  border-right: 1.5px solid var(--accent);
+}
 .sw .div3-c {
   width: 14px; height: 11px; border-radius: 0; background: none;
   box-shadow:

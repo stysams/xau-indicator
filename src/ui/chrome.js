@@ -53,6 +53,8 @@ export function clearMarketData() {
   state._pbKey = '';
   state._trapKey = '';
   state._holdKey = '';
+  state._pocKey = '';
+  state._poc = null;
   state._patternKey = '';
   state._pattern = null;
   clearUsidx();

@@ -109,7 +109,7 @@ export const state = {
   pointer: null,
   ind: {
     boll: false, smc: false, smcSig: false, stack: false, hkld: false, fib: false, hs: false, sr: false, patSr: false, bounce: false, pull: false, trap: false, hold: false, last: false, hl: false,
-    boll1: false, boll2: false, boll3: false, macd: false, rsi: false, usidx: false, vwap: false, fast: false, pattern: false, st: false, box: false, div3: false,
+    boll1: false, boll2: false, boll3: false, macd: false, rsi: false, usidx: false, vwap: false, fast: false, pattern: false, st: false, box: false, div3: false, poc: false,
   },
   usidxBars: [],
   usidxTicker: null,
@@ -118,6 +118,8 @@ export const state = {
   stN: 10,
   stK: 3,
   boxLen: 120,
+  pocMode: 'vis',
+  pocBins: 24,
   stackCollapsed: false,
   stackDraw: {
     '1m': true, '5m': true, '15m': true, '1h': true, signal: true,
@@ -162,6 +164,8 @@ export const state = {
   _st: null,
   _boxKey: '',
   _box: null,
+  _pocKey: '',
+  _poc: null,
   _div3Key: '',
   _div3: null,
   _pbKey: '',
