@@ -2,7 +2,38 @@ import { n } from '../core/format.js';
 import { LIVE_ANCHOR, mkt, state, streamTfs } from '../state.js';
 import { apiSourceHeaders } from './source.js';
 
+// 全站请求共用一条队列：首屏要拉多个周期，同时发出会触发 Gate 限流（429），一旦触发要停 8 秒
+const MAX_ACTIVE = 2;
+const SPACING_MS = 250;
+const waiting = [];
+let active = 0;
+let lastStart = 0;
+let timer = 0;
+
+function pump() {
+  if (timer || active >= MAX_ACTIVE || !waiting.length) return;
+  const wait = lastStart + SPACING_MS - Date.now();
+  if (wait > 0) {
+    timer = setTimeout(() => { timer = 0; pump(); }, wait);
+    return;
+  }
+  active += 1;
+  lastStart = Date.now();
+  waiting.shift()();
+  pump();
+}
+
 export async function getJson(path) {
+  await new Promise((resolve) => { waiting.push(resolve); pump(); });
+  try {
+    return await requestJson(path);
+  } finally {
+    active -= 1;
+    pump();
+  }
+}
+
+async function requestJson(path) {
   const now = Date.now();
   if (state.apiRetryAt && now < state.apiRetryAt) {
     const wait = Math.ceil((state.apiRetryAt - now) / 1000);
@@ -73,12 +104,6 @@ export function parseKlines(raw) {
   return list.map((k) => ({
     t: n(k.t), o: n(k.o), h: n(k.h), l: n(k.l), c: n(k.c),
     v: n(k.v != null ? k.v : (k.volume != null ? k.volume : k.amount)),  })).filter((k) => k.t && k.c != null).sort((a, b) => a.t - b.t);
-}
-
-export function tickerUrl() {
-  const m = mkt();
-  if (m.kind === 'perp') return '/api/v4/futures/' + m.settle + '/tickers?contract=' + encodeURIComponent(m.symbol);
-  return '/api/v4/tradfi/symbols/' + m.symbol + '/tickers';
 }
 
 export function klineUrl(tf, limit) {

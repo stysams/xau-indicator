@@ -11,8 +11,9 @@ import {
 import { fmtHms, px } from '../core/format.js';
 import { sessSnapshot } from '../core/session.js';
 import { requestAiMarketAnalysis } from '../net/ai.js';
-import { barsForChart, getJson, klineUrl, mergeLive, parseKlines } from '../net/rest.js';
-import { $, MTF_LIMIT, mkt, state, streamTfs } from '../state.js';
+import { barsReady, ensureBars } from '../net/kstore.js';
+import { barsForChart, mergeLive } from '../net/rest.js';
+import { $, mkt, state, streamTfs } from '../state.js';
 import { activeAiDrawn } from '../view/ai-overlay.js';
 import { drawChart } from '../view/chart.js';
 
@@ -466,7 +467,6 @@ function collectExtraStructureContext() {
 }
 
 async function prepareKlinesForAi(cfg) {
-  const reqId = state.reqId;
   const chartBars = barsForChart();
   if ((!chartBars || !chartBars.length) && !(state.ticker && state.ticker.last != null)) {
     throw new Error('当前尚未加载行情数据，请稍候重试');
@@ -495,9 +495,8 @@ async function prepareKlinesForAi(cfg) {
       extraKlines[tfId] = chartBars;
       if (!state.paused && chartBars.length < wantedCount) {
         tasks.push(
-          getJson(klineUrl(tfId, wantedCount))
-            .then((raw) => {
-              const parsed = parseKlines(raw);
+          ensureBars(tfId, wantedCount)
+            .then((parsed) => {
               if (parsed && parsed.length > chartBars.length) {
                 extraKlines[tfId] = (state.wsOk && streamTfs().indexOf(tfId) >= 0)
                   ? parsed
@@ -514,18 +513,11 @@ async function prepareKlinesForAi(cfg) {
     if (cached.length) {
       extraKlines[tfId] = mergeLive(cached, livePx);
     }
-    if (!state.paused && cached.length < wantedCount) {
-      const fetchLim = Math.max(MTF_LIMIT, wantedCount);
+    if (!state.paused && !barsReady(tfId, wantedCount)) {
       tasks.push(
-        getJson(klineUrl(tfId, fetchLim))
-          .then((raw) => {
-            const parsed = parseKlines(raw);
-            if (parsed && parsed.length) {
-              if (reqId === state.reqId && parsed.length >= (state.mtf[tfId] || []).length) {
-                state.mtf[tfId] = parsed;
-              }
-              extraKlines[tfId] = mergeLive(parsed, livePx);
-            }
+        ensureBars(tfId, wantedCount)
+          .then((parsed) => {
+            if (parsed && parsed.length) extraKlines[tfId] = mergeLive(parsed, livePx);
           })
           .catch(() => {})
       );

@@ -39,6 +39,8 @@ export function clearMarketData() {
   state.ticker = null;
   state.klines = [];
   state.mtf = {};
+  state.barMeta = {};
+  state.tickerLive = false;
   state.fast = [];
   state.fastTrade = null;
   state.fastWatch = null;

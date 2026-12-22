@@ -1,5 +1,8 @@
-import { barsForChart, getJson, klineUrl, parseKlines, parseTicker, tickerUrl, upsertBar } from './rest.js';
-import { H1_DAILY_MIN } from '../indicators/pattern-h1.js';
+import { AVERAGE_TFS } from '../indicators/moving-average.js';
+import { mtfLadder } from '../judge/votes.js';
+import { deriveTicker, mergeTicker } from './derive.js';
+import { barsReady, ensureBars } from './kstore.js';
+import { barsForChart, upsertBar } from './rest.js';
 import { $, FAST_LIMIT, MTF_LIMIT, mkt, state } from '../state.js';
 import { applyTickBar, replayFastHistory } from '../trade/fast.js';
 import { banner, render, renderHeavy, renderQuote, scheduleChart } from '../view/panels.js';
@@ -7,29 +10,36 @@ import { renderFastPanel } from '../view/trade-overlay.js';
 
 const mainKey = () => state.tf + ':' + state.limit;
 
-export async function loadMain() {
+// 报价栏的时段、昨收、日内高低等全部由已加载的 K 线推导，不请求报价接口
+export function syncTicker(nowMs) {
+  const derived = deriveTicker(mkt(), { main: state.klines, mtf: state.mtf, tf: state.tf }, nowMs || Date.now());
+  state.ticker = mergeTicker(state.ticker, derived, state.wsOk && state.tickerLive);
+}
+
+// 主图 K 线是否需要请求接口。10 秒线历史只在切换时拉一次，之后由推送或报价续上
+export function mainNeedsFetch() {
+  return !state.wsOk || (state.tf !== '10s' && !barsReady(state.tf, state.limit));
+}
+
+export async function loadMain(force) {
   if (state.inflight) return;
   state.inflight = true;
   const reqId = state.reqId;
   const key = mainKey();
   try {
-    const [tk, kl] = await Promise.all([
-      getJson(tickerUrl()),
-      getJson(klineUrl(state.tf, state.limit)),
-    ]);
+    const bars = await ensureBars(state.tf, state.limit, force === true);
     if (reqId !== state.reqId) return;
     // 请求途中换了周期或根数，这份 K 线已不对应当前选择，丢弃后在 finally 里重拉
     if (key !== mainKey()) return;
-    const snap = parseTicker(tk);
-    state.ticker = Object.assign({}, state.ticker || {}, snap);
-    state.klines = parseKlines(kl);
+    state.klines = bars.slice(-state.limit);
+    syncTicker();
     state.chartScale = null;
     if (state.tf === '10s') {
       state.klines.forEach((bar) => {
         state.fast = upsertBar(state.fast, bar, FAST_LIMIT);
       });
     }
-    if (state.tf === '10s' && state.ticker.last != null) applyTickBar(state.ticker.last);
+    if (state.tf === '10s' && state.ticker && state.ticker.last != null) applyTickBar(state.ticker.last);
     banner('', false);
     render();
     if (!state.fastReplay && state.fast.length >= 40) {
@@ -58,77 +68,44 @@ export async function loadMain() {
   }
 }
 
-export async function loadSession() {
-  const reqId = state.reqId;
-  try {
-    const tk = await getJson(tickerUrl());
-    if (reqId !== state.reqId) return;
-    const snap = parseTicker(tk);
-    const t = Object.assign({}, state.ticker || {});
-    t.status = snap.status;
-    t.closeTime = snap.closeTime;
-    t.openTime = snap.openTime;
-    t.prev = snap.prev;
-    t.settle = snap.settle;
-    t.category = snap.category;
-    t.funding = snap.funding;
-    t.mark = snap.mark;
-    if (!state.wsOk) {
-      t.last = snap.last;
-      t.bid = snap.bid;
-      t.ask = snap.ask;
-      t.high = snap.high;
-      t.low = snap.low;
-      t.chg = snap.chg;
-      t.chgAmt = snap.chgAmt;
-      t.open = snap.open;
-    }
-    state.ticker = t;
-    renderQuote();
-  } catch (e) { /* 实时通道仍可用 */ }
+// 当前页面用得到的周期。4 小时、3 分只有大周期对照或均线选了才需要
+export function neededTfs() {
+  const need = new Set(['1m', '5m', '15m', '1h', '1d']);
+  mtfLadder(state.tf).forEach((x) => { if (x.id !== '10s') need.add(x.id); });
+  (state.averageLines || []).forEach((line) => need.add(line.tf));
+  return AVERAGE_TFS.filter((tf) => need.has(tf));
 }
 
-export async function loadOneMtf(tf) {
-  const reqId = state.reqId;
+async function loadOneMtf(tf, force) {
   try {
-    const kl = await getJson(klineUrl(tf, MTF_LIMIT));
-    if (reqId !== state.reqId) return false;
-    const bars = parseKlines(kl);
-    if (bars && bars.length) {
-      state.mtf[tf] = bars;
-      return true;
-    }
-  } catch (e) { /* 该周期稍后由推送补 */ }
+    const bars = await ensureBars(tf, MTF_LIMIT, force);
+    return !!(bars && bars.length);
+  } catch (e) { /* 该周期由下一轮检查补拉 */ }
   return false;
 }
 
-// 1 小时形态信号要用 1h 和日线。请求失败或被限流时，等限流解除（getJson 退避 8 秒）后补拉，不必等下一轮 45 秒。
-// 推送会先塞进一两根，所以按根数而不是有无来判断
-function refillH1(reqId) {
-  const lack = () => ['1h', '1d'].filter((tf) => (state.mtf[tf] || []).length < H1_DAILY_MIN);
-  if (!mkt().patternH1 || !lack().length) return;
-  setTimeout(() => {
-    if (reqId !== state.reqId || state.paused) return;
-    Promise.all(lack().map((tf) => loadOneMtf(tf))).then(() => scheduleChart());
-  }, 9000);
-}
-
-export async function loadMtf() {
+// 只请求缺历史或推送断过档的周期；全部衔接时不发请求，可以频繁调用
+export async function loadMtf(force) {
+  const all = force === true;
   const reqId = state.reqId;
+  const lack = neededTfs().filter((tf) => all || !barsReady(tf, MTF_LIMIT));
+  if (!lack.length) return;
+  // 4h / 1d 要等第一批全部回来再发：实测提前发日线，首屏容易触发接口限流
+  const slow = lack.filter((tf) => tf === '4h' || tf === '1d');
+  const quick = lack.filter((tf) => slow.indexOf(tf) < 0);
   try {
-    // 4h / 1d 要等第一批全部回来再发：实测提前发日线，首屏容易触发接口限流
-    await Promise.all(['1m', '5m', '15m', '1h'].map(loadOneMtf));
-    if (reqId !== state.reqId) return;
-    scheduleChart();
-    if (!state.fastReplay && state.fast.length >= 40) {
-      replayFastHistory();
-      if (state.fastReplay) scheduleChart();
+    for (const batch of [quick, slow]) {
+      if (!batch.length) continue;
+      await Promise.all(batch.map((tf) => loadOneMtf(tf, all)));
+      if (reqId !== state.reqId) return;
+      syncTicker();
+      renderQuote();
+      scheduleChart();
+      if (!state.fastReplay && state.fast.length >= 40) {
+        replayFastHistory();
+        if (state.fastReplay) scheduleChart();
+      }
+      renderHeavy(barsForChart());
     }
-    renderHeavy(barsForChart());
-    await Promise.all(['4h', '1d'].map(loadOneMtf));
-    if (reqId !== state.reqId) return;
-    refillH1(reqId);
-    scheduleChart();
-    renderHeavy(barsForChart());
   } catch (e) { /* 主图仍可用 */ }
 }

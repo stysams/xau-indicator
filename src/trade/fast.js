@@ -2,8 +2,9 @@ import { barsClosedAsOf, closedFastBars, fiveBars, minuteBars } from '../core/ba
 import { bucket10, n, pad2, px } from '../core/format.js';
 import { atr, bollCore, ema, rsi } from '../core/math.js';
 import { mtfLean } from '../judge/votes.js';
+import { ensureBars } from '../net/kstore.js';
 import { getJson, klineUrl, parseKlines, upsertBar } from '../net/rest.js';
-import { $, FAST_LIMIT, SIM_AUTO_DEFAULTS, isMarketOpen, mkt, state } from '../state.js';
+import { $, FAST_LIMIT, SIM_AUTO_DEFAULTS, isMarketOpen, mkt, state, streamTfs } from '../state.js';
 import { fastCoolMs, fastHoldMs, recordFastSimClose, recordFastSimOpen, simPnl, tickSimTrade } from './sim.js';
 import { scheduleChart } from '../view/panels.js';
 import { renderFastPanel } from '../view/trade-overlay.js';
@@ -74,8 +75,11 @@ export function applyTickBar(price) {
   tickSimTrade(price);
 }
 
+// 用接口的 10 秒 K 线校准最近几分钟。永续有 10 秒推送，在线时不需要；
+// 黄金的 10 秒线由报价合成，每分钟校准一次
 export async function refresh10sTail() {
   if (state.inflight || state.paused) return;
+  if (state.wsOk && streamTfs().indexOf('10s') >= 0) return;
   try {
     const reqId = state.reqId;
     const kl = await getJson(klineUrl('10s', 30));
@@ -98,9 +102,8 @@ export async function refresh10sTail() {
 export async function loadFast() {
   try {
     const reqId = state.reqId;
-    const kl = await getJson(klineUrl('10s', FAST_LIMIT));
-    if (reqId !== state.reqId) return;
-    const bars = parseKlines(kl);
+    const bars = await ensureBars('10s', FAST_LIMIT);
+    if (reqId !== state.reqId || !bars) return;
     const live = state.fast || [];
     let next = bars.slice();
     live.forEach((b) => { next = upsertBar(next, b, FAST_LIMIT); });

@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PATTERN_STATS_MIN_N } from '../../src/indicators/pattern.js';
-import { MARKETS } from '../../src/state.js';
 import { PASS_SIGMA, SPLIT_FRAC, evaluate, loadBars } from './lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -29,18 +28,12 @@ let ran = 0;
 console.log(`训练段 = 前 ${SPLIT_FRAC * 100}%，测试段 = 后 ${100 - SPLIT_FRAC * 100}%；每笔净 R 已扣 MARKETS.patternCost；随机基线按段分别抽样。`);
 console.log('品种 周期 档位     | 训练段 笔数  净R/笔      随机   | 测试段 笔数  净R/笔      胜率    随机   | 结论');
 for (const m of MKTS) {
-  // 经典档 1m / 5m 受 1 小时开关约束，缺 1h 历史时直接报错，不能悄悄按无开关的结果写入结论
-  const h1 = MARKETS[m].patternH1 ? loadBars(DATA_DIR, m, '1h') : null;
-  if (MARKETS[m].patternH1 && !h1) {
-    console.error(`${m} 缺少 1h 历史，先执行 node tools/pattern-backtest/fetch.mjs`);
-    process.exit(1);
-  }
   for (const tf of TFS.concat(EXTRA_TFS[m] || [])) {
     const bars = loadBars(DATA_DIR, m, tf);
     if (!bars || bars.length < 500) continue;
     const modes = m === 'xau' && tf === '1m' ? MODES.concat('xaudz') : MODES;
     for (const mode of modes) {
-      const r = evaluate(bars, m, tf, mode, { h1 });
+      const r = evaluate(bars, m, tf, mode);
       if (!r.ok) continue;
       ran++;
       const { train, test, base, baseTrain } = r;

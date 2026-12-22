@@ -18,10 +18,11 @@ import { getTrap } from './indicators/trap.js';
 import { FAC_ITEMS, factorOn } from './judge/factors.js';
 import { judge } from './judge/judge.js';
 import { mtfLean } from './judge/votes.js';
-import { loadMain, loadMtf, loadSession } from './net/loader.js';
+import { markStaleBars } from './net/kstore.js';
+import { loadMain, loadMtf, mainNeedsFetch, syncTicker } from './net/loader.js';
 import { barsForChart, parseKlines, parseStreamName, parseTicker } from './net/rest.js';
-import { clearUsidx, loadUsidx } from './net/usidx.js';
-import { connectWs, startPing, stopPing } from './net/ws.js';
+import { clearUsidx, loadUsidx, usidxDue } from './net/usidx.js';
+import { checkWsAlive, connectWs, startPing, stopPing } from './net/ws.js';
 import { bindApiSource } from './net/source.js';
 import { $, H, LIVE_ANCHOR, PAD, W, mkt, state } from './state.js';
 import { evalFastSetup, loadFast, refresh10sTail, spreadTooWide, stepFastTrade } from './trade/fast.js';
@@ -109,6 +110,7 @@ document.querySelectorAll('[data-tf]').forEach((b) => {
     hideCrosshair();
     renderAiPanel();
     loadMain();
+    loadMtf();
     if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
   });
 });
@@ -445,7 +447,7 @@ document.querySelectorAll('[data-mkt]').forEach((b) => {
   b.addEventListener('click', () => switchMarket(b.dataset.mkt));
 });
 
-$('btnRefresh').addEventListener('click', () => { loadMain(); loadMtf(); loadFast(); });
+$('btnRefresh').addEventListener('click', () => { loadMain(true); loadMtf(true); loadFast(); });
 $('btnPause').addEventListener('click', () => {
   state.paused = !state.paused;
   $('btnPause').setAttribute('aria-pressed', String(state.paused));
@@ -453,7 +455,11 @@ $('btnPause').addEventListener('click', () => {
   if (state.paused) {
     stopPing();
   } else {
+    // 暂停期间不处理推送，跨过收盘的周期要补拉
+    markStaleBars(Date.now());
+    state.wsMsgAt = Date.now();
     loadMain();
+    loadMtf();
     if (!state.wsOk) connectWs();
     else startPing();
   }
@@ -623,7 +629,7 @@ document.addEventListener('keydown', (e) => {
   const dlg = $('simDlg');
   if (dlg && dlg.open) return;
   if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
-  if (e.key === 'r' || e.key === 'R') { e.preventDefault(); loadMain(); loadMtf(); loadFast(); }
+  if (e.key === 'r' || e.key === 'R') { e.preventDefault(); loadMain(true); loadMtf(true); loadFast(); }
   if (e.key === ' ') {
     if (e.target && /input|button|summary|textarea/i.test(e.target.tagName)) return;
     e.preventDefault();
@@ -859,12 +865,28 @@ loadMtf();
 loadFast();
 if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
 connectWs();
-setInterval(() => { if (!state.paused && !state.wsOk) loadMain(); }, 8000);
-setInterval(() => { if (!state.paused) loadSession(); }, 60000);
-setInterval(() => { if (!state.paused) loadMtf(); }, 45000);
-setInterval(() => { if (!state.paused) refresh10sTail(); }, 8000);
+// 推送在线时，下面的检查大多不发请求：K 线首次拉取后由推送续上，报价字段由 K 线推导。
+// 推送断开时才恢复轮询，且只请求 K 线
+let tailAt = Date.now();
 setInterval(() => {
-  if (!state.paused && state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
+  if (state.paused) return;
+  const now = Date.now();
+  checkWsAlive(now);
+  if (mainNeedsFetch()) loadMain();
+  if (!state.wsOk || now - tailAt >= 60000) {
+    tailAt = now;
+    refresh10sTail();
+  }
+}, 8000);
+setInterval(() => { if (!state.paused && state.wsOk) loadMtf(); }, 10000);
+setInterval(() => { if (!state.paused && !state.wsOk) loadMtf(); }, 45000);
+setInterval(() => {
+  if (state.paused) return;
+  syncTicker();
+  renderQuote();
+}, 15000);
+setInterval(() => {
+  if (!state.paused && usidxDue(Date.now())) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
 }, 10000);
 setInterval(() => {
   $('clock').textContent = fmtClock();

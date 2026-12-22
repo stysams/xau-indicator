@@ -1,7 +1,9 @@
 import { n } from '../core/format.js';
+import { markStaleBars, pushBar } from './kstore.js';
+import { loadMain, loadMtf, mainNeedsFetch } from './loader.js';
 import { parseStreamName, rowSymbol, upsertBar } from './rest.js';
-import { FAST_LIMIT, MIN_BARS, MTF_LIMIT, mkt, state, streamTfs } from '../state.js';
-import { mergeUsidxTicker } from './usidx.js';
+import { FAST_LIMIT, MIN_BARS, mkt, state, streamTfs } from '../state.js';
+import { markStaleUsidx, pushUsidxBar, syncUsidxSub } from './usidx.js';
 import { applyTickBar, onFastBarClosed, tickFastOpen } from '../trade/fast.js';
 import { renderQuote, scheduleChart, scheduleQuote } from '../view/panels.js';
 
@@ -33,6 +35,7 @@ export function applyTicker(row) {
     if (row.price_change_rate != null) t.chg = n(row.price_change_rate);
   }
   state.ticker = t;
+  if (t.last != null) state.tickerLive = true;
   if (t.last != null) applyTickBar(t.last);
   scheduleQuote();
 }
@@ -49,11 +52,11 @@ export function applyBook(row) {
 }
 
 export function applyUsidxCandle(row) {
-  if (!state.ind.usidx || rowSymbol(row) !== 'USIDX') return;
+  const parsed = parseStreamName(row.n);
+  if (parsed.symbol !== 'USIDX') return;
   const bar = { t: n(row.t), o: n(row.o), h: n(row.h), l: n(row.l), c: n(row.c), v: n(row.v != null ? row.v : (row.volume != null ? row.volume : row.amount)) };
   if (!bar.t || bar.c == null) return;
-  state.usidxBars = upsertBar(state.usidxBars || [], bar, 480);
-  scheduleChart();
+  if (pushUsidxBar(parsed.interval, bar)) scheduleChart();
 }
 
 export function applyCandle(row) {
@@ -67,6 +70,8 @@ export function applyCandle(row) {
     state.fast = upsertBar(state.fast, bar, FAST_LIMIT);
     if (closed) onFastBarClosed();
     else tickFastOpen();
+  } else {
+    pushBar(parsed.interval, bar);
   }
   if (parsed.interval === state.tf) {
     if (!state.klines.length) return;
@@ -78,30 +83,19 @@ export function applyCandle(row) {
       state.viewEnd = Math.max(state.viewCount || MIN_BARS, state.viewEnd - 1);
     }
     scheduleChart();
-  } else if (parsed.interval !== '10s' && streamTfs().indexOf(parsed.interval) >= 0) {
-    state.mtf[parsed.interval] = upsertBar(state.mtf[parsed.interval] || [], bar, MTF_LIMIT);
   }
 }
 
 export function onWs(msg) {
   if (!msg || msg.error) return;
   if (msg.event !== 'update') return;
-  let rows = Array.isArray(msg.result) ? msg.result : (msg.result && typeof msg.result === 'object' ? [msg.result] : []);
+  const rows = Array.isArray(msg.result) ? msg.result : (msg.result && typeof msg.result === 'object' ? [msg.result] : []);
   const ch = msg.channel || '';
-  if (ch === 'tradfi.tickers' && state.ind.usidx) {
-    rows.forEach((row) => {
-      if (rowSymbol(row) === 'USIDX') {
-        mergeUsidxTicker(row);
-        scheduleChart();
-      }
-    });
-    rows = rows.filter((row) => rowSymbol(row) !== 'USIDX');
-  }
   if (ch === 'tradfi.tickers' || ch === 'futures.tickers') rows.forEach(applyTicker);
   else if (ch === 'tradfi.order_book' || ch === 'futures.book_ticker') rows.forEach(applyBook);
   else if (ch === 'tradfi.candlesticks' || ch === 'futures.candlesticks') {
     rows.forEach((row) => {
-      if (rowSymbol(row) === 'USIDX') applyUsidxCandle(row);
+      if (parseStreamName(row.n).symbol === 'USIDX') applyUsidxCandle(row);
       else applyCandle(row);
     });
   }
@@ -120,12 +114,6 @@ export function wsSend(obj) {
   if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify(obj));
 }
 
-function subscribeUsidx(now) {
-  if (!state.ind.usidx) return;
-  wsSend({ time: now, channel: 'tradfi.tickers', event: 'subscribe', payload: { markets: ['USIDX'] } });
-  wsSend({ time: now, channel: 'tradfi.candlesticks', event: 'subscribe', payload: ['1m', 'USIDX'] });
-}
-
 export function subscribeAll() {
   const now = Math.floor(Date.now() / 1000);
   const symbol = mkt().symbol;
@@ -135,7 +123,7 @@ export function subscribeAll() {
     streamTfs().forEach((tf) => {
       wsSend({ time: now, channel: 'futures.candlesticks', event: 'subscribe', payload: [tf, symbol] });
     });
-    subscribeUsidx(now);
+    syncUsidxSub(true);
     return;
   }
   wsSend({ time: now, channel: 'tradfi.tickers', event: 'subscribe', payload: { markets: [symbol] } });
@@ -143,7 +131,7 @@ export function subscribeAll() {
   streamTfs().forEach((tf) => {
     wsSend({ time: now, channel: 'tradfi.candlesticks', event: 'subscribe', payload: [tf, symbol] });
   });
-  subscribeUsidx(now);
+  syncUsidxSub(true);
 }
 
 export function stopPing() {
@@ -178,6 +166,16 @@ export function disconnectWs() {
     state.ws = null;
   }
   state.wsOk = false;
+  state.tickerLive = false;
+}
+
+// 连接看似正常但长时间没有任何消息（每 20 秒的 ping 也没有回应）时重连；K 线不再轮询，不能靠轮询兜底
+const SILENT_MS = 60000;
+export function checkWsAlive(nowMs) {
+  if (!state.wsOk || state.paused || !state.ws || nowMs - state.wsMsgAt < SILENT_MS) return;
+  state.wsOk = false;
+  state.tickerLive = false;
+  connectWs();
 }
 
 export function connectWs() {
@@ -191,24 +189,36 @@ export function connectWs() {
   try { ws = new WebSocket(wsUrl()); }
   catch (e) { scheduleReconnect(); return; }
   state.ws = ws;
+  // 旧连接的 close 事件会晚到，只处理当前这条连接，否则切换品种后会反复重连
   ws.addEventListener('open', () => {
-    if (!state.wsWanted) return;
+    if (!state.wsWanted || state.ws !== ws) return;
+    const now = Date.now();
     state.wsOk = true;
+    state.wsMsgAt = now;
+    state.tickerLive = false;
     state.backoff = 1000;
     subscribeAll();
     startPing();
+    // 断线期间跨过收盘的周期补拉一次，其余周期由推送直接续上
+    markStaleBars(now);
+    markStaleUsidx(now);
+    if (mainNeedsFetch()) loadMain();
+    loadMtf();
     renderQuote();
   });
   ws.addEventListener('message', (ev) => {
+    if (state.ws !== ws) return;
+    state.wsMsgAt = Date.now();
     if (state.paused || !state.wsWanted) return;
     let msg;
     try { msg = JSON.parse(ev.data); } catch (e) { return; }
     onWs(msg);
   });
   ws.addEventListener('close', () => {
-    if (!state.wsWanted) return;
+    if (!state.wsWanted || state.ws !== ws) return;
     const opened = state.wsOk;
     state.wsOk = false;
+    state.tickerLive = false;
     if (!opened && !state.wsDirectFailed) state.wsDirectFailed = true;
     stopPing();
     renderQuote();

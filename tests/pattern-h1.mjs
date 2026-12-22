@@ -1,5 +1,5 @@
 // 黄金 1 小时形态开单：日线切日口径、只顺日线、固定止损倍数、无未来函数、缺日线不出信号
-import { computePatternPlan, getH1Signal, liveOrder, patternH1Cfg } from '../src/indicators/pattern.js';
+import { computePatternPlan, getH1Signal, getPatternPlan, liveOrder, patternH1Cfg } from '../src/indicators/pattern.js';
 import { H1_DAILY_MIN, dailyFromHourly, dailyTrendDirs, detectH1Breakout, isHourlyBars, nyDayOpen } from '../src/indicators/pattern-h1.js';
 import { MARKETS, state } from '../src/state.js';
 import { approx, assert } from './_lib/assert.mjs';
@@ -156,5 +156,29 @@ assert(patternH1Cfg('1h') === cfg && patternH1Cfg('4h') === null && patternH1Cfg
 state.mkt = 'eth';
 assert(patternH1Cfg('1h') === null, 'ETH 不启用');
 state.mkt = 'xau';
+
+// 11. 1m / 5m 形态开单独立计算，不与 1 小时信号绑定（即使没有 1h / 日线数据也正常出信号）
+{
+  const t0 = Date.UTC(2026, 0, 5, 0) / 1000;
+  for (const [tf, step] of [['1m', 60], ['5m', 300]]) {
+    const kl = randomWalkOHLC({ n: 2000, seed: 31, vol: 3.2, start: 4000, step, t0 });
+    state.mkt = 'xau';
+    state.tf = tf;
+    state.patternMode = 'classic';
+    state.mtf = {};
+    state._patternKey = '';
+    state._pattern = null;
+    const pEmpty = getPatternPlan(kl, null);
+    assert(pEmpty.ok && (pEmpty.history.length > 0 || pEmpty.active), tf + ' 缺少 1h 数据时仍应独立出信号');
+    assert(pEmpty.rfSignal !== '等待 1 小时数据' && pEmpty.rfSignal !== '等待 1 小时信号', tf + ' 不应等待 1 小时信号');
+    const daily = dailyFromHourly(bars).slice(-240);
+    state.mtf = { '1h': bars.slice(-240), '1d': daily };
+    state._patternKey = '';
+    state._pattern = null;
+    const pWithH1 = getPatternPlan(kl, null);
+    assert(pWithH1.history.length === pEmpty.history.length && (pWithH1.active && pWithH1.active.id) === (pEmpty.active && pEmpty.active.id),
+      tf + ' 结果不应受 1h 数据有无影响');
+  }
+}
 
 console.log('PASS pattern-h1');

@@ -1,7 +1,7 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
 import { PATTERN_STATS_MIN_N, getH1Signal, getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
-import { gateWaitText, h1SignalView, longRunWinRate, patternWording } from '../indicators/pattern-status.js';
+import { h1SignalView, longRunWinRate, patternWording } from '../indicators/pattern-status.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain } from '../net/loader.js';
@@ -96,13 +96,13 @@ function renderShape(klines, pack) {
   el.innerHTML = '<span class="pat-shape-head ' + cls(a.dir) + '">' + arrow(a.dir) + a.label + '（' + ups + ' 涨 ' + dns + ' 跌）</span>' + rows.join('');
 }
 
-// 1 分、5 分图上附带显示 1 小时信号（经典档靠它开关）；其它周期、没有 1h 规则的品种不显示这一行
+// 1 分、5 分图上附带显示 1 小时信号供参考（不限制本周期开单）；其它周期、没有 1h 规则的品种不显示这一行
 function renderH1Signal(ticker) {
   const row = $('patH1Row');
   const el = $('patH1');
   if (!row || !el) return;
   const cfg = mkt().patternH1;
-  const v = cfg && cfg.gateTfs.indexOf(state.tf) >= 0 ? h1SignalView(getH1Signal(ticker)) : null;
+  const v = cfg && (state.tf === '1m' || state.tf === '5m') ? h1SignalView(getH1Signal(ticker)) : null;
   row.hidden = !v;
   if (!v) return;
   const lv = v.levels;
@@ -112,7 +112,7 @@ function renderH1Signal(ticker) {
     (lv ? '<span class="pat-h1-line">入场 ' + lv.entry + ' | 止损 ' + lv.sl + '</span>' +
       '<span class="pat-h1-line"><span class="' + (lv.hitTp1 ? 'pat-tp-hit' : '') + '">TP1 ' + lv.tp1 + '</span> | TP2 ' + lv.tp2 + '</span>' : '');
   el.title = (lv ? '北京时间 ' + v.when + ' 收盘确认，价位按当时计算，现价可能已经走远。\n' : '') +
-    '黄金 1 小时形态开单，档位跟随当前选择（xaudz 按经典）。下方是本周期自己的订单和点位；经典档只在 1 小时单在场时做同方向的单。';
+    '黄金 1 小时形态开单（仅供参考，不限制本周期开单），档位跟随当前选择（xaudz 按经典）。下方是本周期独立计算的订单和点位。';
 }
 
 function renderVerdict(mode) {
@@ -294,11 +294,7 @@ export function renderPatternPanel(klines, ticker) {
       orderEl.innerHTML = '<i class="pat-dot warn" aria-hidden="true"></i>' + lab;
     } else {
       orderEl.className = 'pat-val is-muted';
-      orderEl.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>' +
-        (pack.gate ? patternWording(gateWaitText(pack.gate), observe) : '观望中');
-    }
-    if (pack.gate) {
-      orderEl.title += (orderEl.title ? '\n' : '') + '经典档只在 1 小时经典单在场时，做同方向的单；没有 1 小时单就不开。已开的单按自己的止损止盈走完。';
+      orderEl.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>观望中';
     }
   }
 

@@ -4,7 +4,7 @@ import { bollCore, ema, rsiSeries } from '../core/math.js';
 import { tzParts } from '../core/session.js';
 import { mkt, state } from '../state.js';
 import { dailyTrendDirs, detectH1Breakout } from './pattern-h1.js';
-import { gateWaitText, patternObserveOnly } from './pattern-status.js';
+import { patternObserveOnly } from './pattern-status.js';
 import { findXaudzSetups, XAUDZ_MIN_BARS } from './xaudz.js';
 
 export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz'];
@@ -753,7 +753,6 @@ function computeXaudzPlan(klines, ticker, now) {
 }
 
 // opts.daily：1h 周期用的日线；不传时由足够长的 1h K 线合成（离线回测）
-// opts.gate：1 小时开关 { ready, dirs }，dirs[i] 为第 i 根允许的方向（0 = 不开单）；不传表示不设开关
 export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
@@ -779,8 +778,6 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const isShortTf = SHORT_TFS.has(tf);
   const h1Cfg = patternH1Cfg(tf);
   const h1Daily = h1Cfg ? dailyTrendDirs(klines, opts && opts.daily) : null;
-  const gate = (opts && opts.gate) || null;
-  const gateNow = gate ? gate.dirs[n - 1] : 0;
 
   let active = null;
   let lastClosed = null;
@@ -924,7 +921,6 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
       const sessS = sessionProfileForTs(k.t * 1000, tf);
       const orderS = buildOrder(klines, i, dir, patS, at, sessS, is3m);
       if (costTooHigh(orderS, mkt())) continue;
-      if (gate && gate.dirs[i] !== dir) continue;
       if (!active) {
         active = orderS;
         marks.push({
@@ -1087,7 +1083,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
       ? (isStrict ? !STRICT_SHORT_CODES.has(fPat.code) : !CORE_SHORT_CODES.has(fPat.code))
       : (fPat.code === 'inside_up' || fPat.code === 'inside_dn' ||
         (isStrict && (fPat.code === 'pb_reject_up' || fPat.code === 'pb_reject_dn'))));
-    if (fPat && !skipForming && (!gate || gateNow === fPat.dir) && (!active || active.dir !== fPat.dir)) {
+    if (fPat && !skipForming && (!active || active.dir !== fPat.dir)) {
       forming = fPat;
     }
   }
@@ -1116,7 +1112,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   // 空仓时给出参考建议（趋势回踩或压力/支撑反转观察）
   let watch = null;
   const h1Off = !!h1Cfg && (!h1Daily || !h1Aligned(trendDir, h1Daily[end], e20[end], e50[end]));
-  if (!active && livePx != null && trendDir !== 0 && !chopFiltered && !h1Off && (!gate || gateNow === trendDir)) {
+  if (!active && livePx != null && trendDir !== 0 && !chopFiltered && !h1Off) {
     let wDir = trendDir;
     let wKind = 'trend';
     const watchBlocked = useWall && (mode === 'safe'
@@ -1168,7 +1164,6 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
 
   let rfSignal = h1Cfg && !h1Daily ? '等待日线数据'
     : (h1Off ? '日线与 1 小时不同向 · 观望' : (chopFiltered ? '震荡过滤 · 观望' : '观望等待'));
-  if (gate) rfSignal = gateWaitText({ ready: gate.ready, dir: gateNow });
   if (active) {
     const barsHeld = end - active.i;
     if (barsHeld === 0) rfSignal = active.dir > 0 ? '新触发做多' : '新触发做空';
@@ -1210,7 +1205,6 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     totalClosed,
     wins,
     usedSess.id,
-    gate ? 'g' + gateNow + (gate.ready ? '' : '?') : '',
   ].join('|');
 
   return {
@@ -1232,7 +1226,6 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     er: erNow,
     chopFiltered: chopFiltered,
     h1Ready: h1Cfg ? !!h1Daily : null,
-    gate: gate ? { ready: gate.ready, dir: gateNow } : null,
     marks: marks.slice(-12),
     history: history,
     stats: stats,
@@ -1263,68 +1256,6 @@ function h1Plan(bars, ticker, now, mode, daily) {
   } finally {
     state.tf = tf;
   }
-}
-
-export function h1Gated(tf, mode) {
-  const cfg = mkt().patternH1;
-  return mode === 'classic' && !!cfg && (cfg.gateTfs || []).indexOf(tf) >= 0;
-}
-
-// 逐根给出 1 小时开关的方向：该根收盘时，1h 经典单仍在场则为其方向，否则 0。
-// 小时走到一半时，用本小时内已走出的短周期 K 线推进，与面板「1小时信号」的盘中状态同一口径，不看这根之后的数据
-export function h1GateDirs(klines, h1, orders) {
-  const n = klines.length;
-  const dirs = new Int8Array(n);
-  const HOUR = 3600;
-  for (let q = 0; q < orders.length; q++) {
-    const s = orders[q];
-    const o = { ...s, sl: s.origSl, hitTp1: false, hitTp1I: -1, breakeven: false, status: 'open', exitI: -1, exitPx: null };
-    const be = s.atr * BE_CUSHION_ATR;
-    // 二分找到 1h 信号收盘之后的第一根
-    let lo = 0;
-    let hi = n;
-    while (lo < hi) {
-      const m = (lo + hi) >> 1;
-      if (klines[m].t < s.t + HOUR) lo = m + 1;
-      else hi = m;
-    }
-    let j = lo;
-    // 已离场的单走到离场那一小时为止；在场的单走到图上最后一根
-    for (let i = s.i + 1; s.exitI < 0 || i <= s.exitI; i++) {
-      const bar = h1[i];
-      const start = bar ? bar.t : (j < n ? Math.floor(klines[j].t / HOUR) * HOUR : null);
-      if (start == null) break;
-      let part = null;
-      for (; j < n && klines[j].t < start + HOUR; j++) {
-        const k = klines[j];
-        if (k.t < start) continue;
-        part = part
-          ? { t: start, o: part.o, h: Math.max(part.h, k.h), l: Math.min(part.l, k.l), c: k.c }
-          : { t: start, o: k.o, h: k.h, l: k.l, c: k.c };
-        if (!stepOrder({ ...o }, part, i, be)) dirs[j] = s.dir;
-      }
-      if (j >= n) break;
-      if (stepOrder(o, bar || part, i, be)) break;
-    }
-  }
-  return dirs;
-}
-
-// 由 1h K 线直接算出开关（离线回测用；页面走 liveH1Gate）
-export function h1GateFor(klines, h1, now, daily) {
-  const plan = h1Plan(h1, null, now, 'classic', daily);
-  const orders = plan.ok ? plan.history.concat(plan.active ? [plan.active] : []) : [];
-  return { ready: !!(plan.ok && plan.h1Ready), dirs: h1GateDirs(klines, h1, orders) };
-}
-
-// 页面用：1h 计划沿用 getH1Signal 的缓存，最后一根直接取面板显示的盘中状态，保证两处一致
-function liveH1Gate(klines, h1Sig) {
-  const h1 = (state.mtf && state.mtf['1h']) || [];
-  const orders = h1Sig.ok ? h1Sig.history.concat(h1Sig.active ? [h1Sig.active] : []) : [];
-  const dirs = h1GateDirs(klines, h1, orders);
-  const o = h1Sig.liveActive;
-  if (dirs.length) dirs[dirs.length - 1] = o && o.status === 'open' ? o.dir : 0;
-  return { ready: !!(h1Sig.ok && h1Sig.h1Ready), dirs: dirs };
 }
 
 // 在其它周期的图上读取 1 小时信号，用推送维护的 1h / 1d K 线计算；没有 1h 规则的品种返回 null。
@@ -1359,7 +1290,6 @@ export function getPatternPlan(klines, ticker) {
   const now = Date.now();
   const daily = patternH1Cfg(state.tf) ? ((state.mtf && state.mtf['1d']) || []) : null;
   const dLast = daily && daily[daily.length - 1];
-  const h1Sig = klines && klines.length && h1Gated(state.tf, mode) ? getH1Signal(ticker) : null;
   const key = [
     mode,
     klines && klines.length,
@@ -1373,10 +1303,9 @@ export function getPatternPlan(klines, ticker) {
     state.mkt,
     mode === 'xaudz' ? xaudzClosedEnd(klines, now) : '',
     dLast ? daily.length + '@' + dLast.t : '',
-    h1Sig ? state._h1SignalKey : '',
   ].join(':');
   if (state._patternKey === key && state._pattern) return state._pattern;
-  const pack = computePatternPlan(klines, ticker, now, mode, { daily: daily, gate: h1Sig ? liveH1Gate(klines, h1Sig) : null });
+  const pack = computePatternPlan(klines, ticker, now, mode, { daily: daily });
   // 浮窗、主图、悬停与信号线统一读这个标记；计算与离线回测不受影响
   pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode);
   state._patternKey = key;

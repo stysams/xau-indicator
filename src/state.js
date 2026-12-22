@@ -16,7 +16,7 @@ export const MKT_KEY = 'gold-minute-mkt';
 
 export const MARKETS = {
   xau: {
-    id: 'xau', kind: 'cfd', symbol: 'XAUUSD', settle: '',
+    id: 'xau', kind: 'cfd', symbol: 'XAUUSD', settle: '', quote: 'USD',
     name: '黄金', title: '黄金分钟台', sub: 'Gate.io CFD 公共行情 · 现货黄金 XAUUSD',
     digits: 2, tick: 0.01, atrFloor: 0.4, hasSession: true, ws10s: false,
     // 形态开单统计的往返成本：点差加滑点估算 0.25 美元（2026-12 实测买卖价差约 0.12）
@@ -25,8 +25,7 @@ export const MARKETS = {
     // 往返成本超过 maxCostR 的单不开。依据见 docs/releases/release-notes.md 2026-12-22
     patternShort: { slScale: 1.5, tp1R: 0.5, tp2R: 2.3, maxCostR: 0.07 },
     // 1h 形态开单：只顺日线趋势，止损为 ATR 的固定倍数（反转类 revSl、突破类 brkSl），TP1 / TP2 以 R 计
-    // gateTfs：这些周期的经典档只在 1h 经典单存续期间、且方向相同时才开单
-    patternH1: { revSl: 1.5, brkSl: 2.5, tp1R: 0.5, tp2R: 2.3, gateTfs: ['1m', '5m'] },
+    patternH1: { revSl: 1.5, brkSl: 2.5, tp1R: 0.5, tp2R: 2.3 },
     roundMerge: 1, roundStand: { '1h': 10, '4h': 10, '1d': 10, default: 5 },
     // 地板按安静市 ATR 量级设定，避免常态下 tpAtr/slAtr 滑杆被恒定钳死
     fast: { tpAtr: 1.2, slAtr: 0.95, tpMin: 0.55, slMin: 0.4, tpMax: 3.2, slMax: 2.6 },
@@ -84,11 +83,16 @@ export const state = {
   ticker: null,
   klines: [],
   mtf: {},
+  // 各周期 K 线的请求与衔接状态，见 net/kstore.js
+  barMeta: {},
   hover: -1,
   inflight: false,
   apiRetryAt: 0,
   ws: null,
   wsOk: false,
+  wsMsgAt: 0,
+  // 本次连接是否已收到报价推送
+  tickerLive: false,
   wsDirectFailed: false,
   backoff: 1000,
   reconn: 0,
@@ -121,6 +125,8 @@ export const state = {
   usidxTicker: null,
   usidxReqId: 0,
   usidxInflight: false,
+  usidxMeta: null,
+  usidxSub: '',
   stN: 10,
   stK: 3,
   boxLen: 120,

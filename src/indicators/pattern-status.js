@@ -53,12 +53,6 @@ export function h1SignalView(plan) {
   };
 }
 
-// 受 1 小时开关约束的档位在空仓时的说明
-export function gateWaitText(gate) {
-  if (!gate.ready) return '等待 1 小时数据';
-  return gate.dir ? '等待' + (gate.dir > 0 ? '做多' : '做空') + '形态' : '等待 1 小时信号';
-}
-
 // 仅观察时去掉下单措辞：做多 / 做空 → 偏多 / 偏空，持有 → 跟踪，开仓价 → 参考价
 export function patternWording(text, observeOnly) {
   const s = String(text == null ? '' : text);
