@@ -6,6 +6,7 @@ import { connectWs, disconnectWs } from '../net/ws.js';
 import { $, MARKETS, MIN_BARS, MKT_KEY, PAD, W, mkt, state } from '../state.js';
 import { loadFast } from '../trade/fast.js';
 import { loadSim, refreshSimUi, saveSim } from '../trade/sim.js';
+import { renderAiPanel } from './ai-panel.js';
 import { syncManualSrUi } from './indicator-menu.js';
 import { applySessChrome } from './session-rail.js';
 import { drawChart, hideCrosshair, refreshCrosshair, wrap } from '../view/chart.js';
@@ -31,6 +32,7 @@ export function syncMarketChrome() {
   }
   const svg = $('chart');
   if (svg) svg.setAttribute('aria-label', m.name + ' K 线，滚轮调整可见根数，左侧按钮调整蜡烛高度，左键拖动平移时间与价格视窗');
+  renderAiPanel();
 }
 
 export function clearMarketData() {

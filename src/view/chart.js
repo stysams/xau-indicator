@@ -24,6 +24,7 @@ import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawPatSr
 import { renderPocStatus } from './panels.js';
 import { drawSignalRail } from './signal-rail.js';
 import { bollAreaD, lineD, lineSegD, svgEl } from './svg.js';
+import { aiOverlaySignature, aiTooltipLineForBar, drawAiOverlay, expandScaleForAi } from './ai-overlay.js';
 import { drawFastOverlay, drawSimOverlay, openFastTrade, placeFastTags } from './trade-overlay.js';
 import { candleBodyWidth, chartSlice, chartXScale, priceLevelsInRange, priceRangeForMagnify, updateZoomLabel } from './viewport.js';
 
@@ -128,6 +129,9 @@ export function drawChart(klines, ticker, hover) {
       hi = Math.max(hi, lv.price);
     }
   });
+  const aiExpanded = expandScaleForAi(lo, hi, candleLo, candleHi);
+  lo = aiExpanded.lo;
+  hi = aiExpanded.hi;
   if (hs && hs.patterns) {
     hs.patterns.forEach((p) => {
       [p.ls, p.t1, p.head, p.t2, p.rs].forEach((pt) => {
@@ -1119,10 +1123,12 @@ export function drawChart(klines, ticker, hover) {
     patternSig: pattern ? pattern.sig : '',
     stackSig: stackSig,
     manualSrSig: manualSrSignature(klines, ticker),
+    aiSig: aiOverlaySignature(),
   };
   positionUsidxResizer();
   drawFastOverlay(svg, vis, view, x, y);
   drawSimOverlay(svg, y);
+  drawAiOverlay(chart, svg, y, lo, hi, PAD.t, plotBottom);
   if (state.ind.last && lastPx != null) {
     const lastLine = svgEl('line', {
       x1: PAD.l, x2: W - PAD.r, y1: y(lastPx), y2: y(lastPx),
@@ -1223,6 +1229,7 @@ export function patchLastCandle(klines) {
   }
   if (state.ind.stack && stackLevelSignature(getStack()) !== s.stackSig) return false;
   if (manualSrSignature(klines, state.ticker) !== s.manualSrSig) return false;
+  if (aiOverlaySignature() !== s.aiSig) return false;
   const y = s.y, x = s.x;
   const up = k.c >= k.o;
   const color = up ? 'var(--up)' : 'var(--down)';
@@ -1592,6 +1599,8 @@ export function showTip(e, klines) {
       extra += '<br>形态开单 ' + pack.label;
     }
   }
+  const aiHit = aiTooltipLineForBar(k);
+  if (aiHit) extra += '<br>' + aiHit;
   const html =
     fmtBarTime(k.t) + '<br>开 ' + px(k.o) + '  高 ' + px(k.h) +
     '<br>低 ' + px(k.l) + '  收 ' + px(k.c) +

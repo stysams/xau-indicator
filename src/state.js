@@ -210,6 +210,14 @@ export const state = {
   layoutCustom: null,
   _sigEvents: null,
   _sigHover: null,
+  aiOpen: false,
+  aiCollapsed: false,
+  aiPos: null,
+  aiDrag: null,
+  aiBusy: false,
+  aiConfig: { url: '', key: '', model: '', reasoning: 'default', barCount: 60, extraTfs: [], includeMainTf: true },
+  aiByMkt: {},
+  aiDrawnByMkt: {},
 };
 
 export const MIN_BARS = 12;

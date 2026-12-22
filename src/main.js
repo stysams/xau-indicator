@@ -26,6 +26,7 @@ import { bindApiSource } from './net/source.js';
 import { $, H, LIVE_ANCHOR, PAD, W, mkt, state } from './state.js';
 import { evalFastSetup, loadFast, refresh10sTail, spreadTooWide, stepFastTrade } from './trade/fast.js';
 import { bindSimUi, loadSim, renderSimLiveBtn, simLastPrice, tickSimTrade } from './trade/sim.js';
+import { bindAiPanel, clearAiLevelsFromChart, drawAiLevelsOnChart, loadAiState, renderAiPanel } from './ui/ai-panel.js';
 import { bindBiasPane } from './ui/bias-pane.js';
 import { applyColor, endDrag, setChartMagnify, stepChartMagnify, switchMarket, syncMarketChrome, zoomAt } from './ui/chrome.js';
 import { bindFacDrag, bindFacMenu, buildFacMenu, closeFacMenu, loadFac, refreshAfterFac, syncFacButtons } from './ui/factor-menu.js';
@@ -53,6 +54,7 @@ loadInd();
 applyBollCssVars();
 loadFastPos();
 loadPatternPos();
+loadAiState();
 
 loadSim();
 setChartMagnify(state.chartMagnify);
@@ -105,6 +107,7 @@ document.querySelectorAll('[data-tf]').forEach((b) => {
     document.querySelectorAll('[data-tf]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     resetZoom();
     hideCrosshair();
+    renderAiPanel();
     loadMain();
     if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
   });
@@ -655,6 +658,7 @@ bindFacDrag();
 bindSessRail();
 bindFastFloat();
 bindPatternFloat();
+bindAiPanel();
 
 function refreshAfterLayout() {
   state.chartScale = null;
@@ -710,6 +714,9 @@ window.__goldTest = {
   spreadTooWide: (spread, tpDist) => spreadTooWide(spread, tpDist),
   openSignalView: () => openSignalView(),
   loadUsidx: () => loadUsidx(),
+  drawAiLevels: () => drawAiLevelsOnChart(),
+  clearAiLevels: () => clearAiLevelsFromChart(),
+  setMtfKlines: (tf, kl) => { state.mtf[tf] = Array.isArray(kl) ? kl : []; },
   applyKlines: (klines, tf) => {
     state.reqId += 1;
     state.paused = true;
