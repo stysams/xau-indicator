@@ -3,6 +3,8 @@ import { px } from '../core/format.js';
 import { bollCore, ema, rsiSeries } from '../core/math.js';
 import { tzParts } from '../core/session.js';
 import { mkt, state } from '../state.js';
+import { dailyTrendDirs, detectH1Breakout } from './pattern-h1.js';
+import { gateWaitText, patternObserveOnly } from './pattern-status.js';
 import { findXaudzSetups, XAUDZ_MIN_BARS } from './xaudz.js';
 
 export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz'];
@@ -119,7 +121,7 @@ export function summarizeTrades(history, market) {
   };
 }
 
-// 低延迟 Range Filter 参数与双向限幅结构止损（与 TP1 保持 1:1 盈亏比）
+// 低延迟 Range Filter 参数与双向限幅结构止损
 const RF_PERIOD = 14;
 const RF_MULT = 1.6;
 const ANTI_WICK_BUF_ATR = 0.22;
@@ -149,15 +151,30 @@ export function sessionProfileForTs(tsMs, tf) {
   const bj = tzParts('Asia/Shanghai', new Date(t));
   const h = bj.h;
   const table = tf === '3m' ? SESSION_PROFILES_3M : SESSION_PROFILES;
-  if (h >= 6 && h < 15) return table.asia;
-  if (h >= 15 && h < 20) return table.europe;
-  if (h >= 20 && h < 24) return table.overlap;
-  return table.us;
+  let sess = table.us;
+  if (h >= 6 && h < 15) sess = table.asia;
+  else if (h >= 15 && h < 20) sess = table.europe;
+  else if (h >= 20 && h < 24) sess = table.overlap;
+  return SHORT_TFS.has(tf) ? shortTfProfile(sess, mkt().patternShort) : sess;
+}
+
+// 分钟级短周期：把时段倍数换成品种配置的宽止损 + 近 TP1；没有配置的品种沿用原倍数
+export function shortTfProfile(sess, cfg) {
+  if (!cfg) return sess;
+  const slMult = sess.slMult * cfg.slScale;
+  return { ...sess, slMult: slMult, tp1Mult: slMult * cfg.tp1R, tp2Mult: slMult * cfg.tp2R };
+}
+
+// 止损距离太小时成本占比过高，这类单不开
+export function costTooHigh(order, market) {
+  const cap = market && market.patternShort && market.patternShort.maxCostR;
+  if (!cap) return false;
+  return tradeCostPx(order.entry, market) > cap * Math.abs(order.entry - order.origSl);
 }
 
 export function formatSessionMults(sess) {
   const s = sess || SESSION_PROFILES.asia;
-  const f = (v) => (Number.isInteger(v) ? String(v) : String(v));
+  const f = (v) => String(Math.round(v * 100) / 100);
   return 'SL×' + f(s.slMult) + ' | TP1×' + f(s.tp1Mult) + ' | TP2×' + f(s.tp2Mult);
 }
 
@@ -519,6 +536,41 @@ export function isBlockedByWall(klines, i, dir, at, boll) {
   return false;
 }
 
+// 1h 顺日线开单用到的反转形态（延续类三兵 / 孕线在回测里没有增益，不用）
+const H1_REV_CODES = new Set([
+  'sweep_up', 'sweep_dn',
+  'bull_engulf', 'bear_engulf',
+  'hammer', 'shooting_star',
+  'morning_star', 'evening_star',
+  'piercing', 'dark_cloud',
+]);
+
+export function patternH1Cfg(tf) {
+  return tf === '1h' ? ((mkt && mkt().patternH1) || null) : null;
+}
+
+function h1Session(tsMs, cfg, isBreak) {
+  const slMult = isBreak ? cfg.brkSl : cfg.revSl;
+  return {
+    ...sessionProfileForTs(tsMs, '1h'),
+    slMult: slMult, tp1Mult: slMult * cfg.tp1R, tp2Mult: slMult * cfg.tp2R, fixedSl: true,
+  };
+}
+
+// 经典 = 反转 + 突破；防追顶只做反转；稳健只做突破
+function detectH1Pattern(klines, i, atrArr, mode) {
+  if (mode !== 'strict') {
+    const p = detectSweepPattern(klines, i, atrArr, 8) || detectBarPattern(klines, i, atrArr, 'classic');
+    if (p && H1_REV_CODES.has(p.code)) return p;
+  }
+  return mode === 'safe' ? null : detectH1Breakout(klines, i);
+}
+
+// 日线、1h EMA20/50 与信号三者同向才算合格
+function h1Aligned(dir, dailyDir, e20v, e50v) {
+  return dailyDir === dir && dir * (e20v - e50v) > 0;
+}
+
 function emptyPlan(nowMs, mode, why) {
   const sess = sessionProfileForTs(nowMs, state.tf);
   return {
@@ -572,14 +624,14 @@ function buildOrder(klines, i, dir, pattern, atrVal, sess, is3m) {
   for (let j = Math.max(0, i - lookBars + 1); j <= i; j++) {
     patExt = dir > 0 ? Math.min(patExt, klines[j].l) : Math.max(patExt, klines[j].h);
   }
-  if (Number.isFinite(patExt)) {
+  if (Number.isFinite(patExt) && !sess.fixedSl) {
     const structDist = dir * (entry - patExt) + unit * ANTI_WICK_BUF_ATR;
     if (structDist > 0) {
       slDist = Math.min(maxSlDist, Math.max(minSlDist, structDist));
     }
   }
 
-  // 第一止盈与止损严格保持 1:1（按盘口 tp1/sl 比例映射），TP2 等比映射，避免大止损小止盈导致亏损偏大
+  // TP1 / TP2 按时段配置的 tp/sl 比例随实际止损距离等比映射
   const tp1Dist = slDist * (sess.tp1Mult / sess.slMult);
   const tp2Dist = slDist * (sess.tp2Mult / sess.slMult);
   const origSl = dir > 0 ? entry - slDist : entry + slDist;
@@ -700,7 +752,9 @@ function computeXaudzPlan(klines, ticker, now) {
   };
 }
 
-export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
+// opts.daily：1h 周期用的日线；不传时由足够长的 1h K 线合成（离线回测）
+// opts.gate：1 小时开关 { ready, dirs }，dirs[i] 为第 i 根允许的方向（0 = 不开单）；不传表示不设开关
+export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
   if (mode === 'xaudz') return computeXaudzPlan(klines, ticker, now);
@@ -723,6 +777,10 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
   const tf = state.tf || '1m';
   const is3m = tf === '3m';
   const isShortTf = SHORT_TFS.has(tf);
+  const h1Cfg = patternH1Cfg(tf);
+  const h1Daily = h1Cfg ? dailyTrendDirs(klines, opts && opts.daily) : null;
+  const gate = (opts && opts.gate) || null;
+  const gateNow = gate ? gate.dirs[n - 1] : 0;
 
   let active = null;
   let lastClosed = null;
@@ -864,8 +922,11 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
       if (!qualifiedS) continue;
 
       const sessS = sessionProfileForTs(k.t * 1000, tf);
+      const orderS = buildOrder(klines, i, dir, patS, at, sessS, is3m);
+      if (costTooHigh(orderS, mkt())) continue;
+      if (gate && gate.dirs[i] !== dir) continue;
       if (!active) {
-        active = buildOrder(klines, i, dir, patS, at, sessS, is3m);
+        active = orderS;
         marks.push({
           i: i,
           t: k.t,
@@ -883,7 +944,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
         active.exitPx = k.c;
         lastClosed = active;
         history.push(active);
-        active = buildOrder(klines, i, dir, patS, at, sessS, is3m);
+        active = orderS;
         marks.push({
           i: i,
           t: k.t,
@@ -896,6 +957,36 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
           session: sessS,
         });
       }
+      continue;
+    }
+
+    if (h1Cfg) {
+      // 前 50 根 EMA50 未稳定，不出信号
+      if (!h1Daily || i < 50) continue;
+      const patH = detectH1Pattern(klines, i, atrArr, mode);
+      if (!patH || !h1Aligned(patH.dir, h1Daily[i], e20[i], e50[i])) continue;
+      if (active && active.dir === patH.dir) continue;
+      const sessH = h1Session(k.t * 1000, h1Cfg, patH.code === 'h1_break_up' || patH.code === 'h1_break_dn');
+      const orderH = buildOrder(klines, i, patH.dir, patH, at, sessH, false);
+      if (active) {
+        active.status = 'flip';
+        active.exitI = i;
+        active.exitPx = k.c;
+        lastClosed = active;
+        history.push(active);
+      }
+      active = orderH;
+      marks.push({
+        i: i,
+        t: k.t,
+        dir: patH.dir,
+        entry: orderH.entry,
+        sl: orderH.origSl,
+        tp1: orderH.tp1,
+        tp2: orderH.tp2,
+        pattern: patH,
+        session: sessH,
+      });
       continue;
     }
 
@@ -986,16 +1077,17 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
   let forming = null;
   if (hasForming) {
     const fAt = Math.max(atrArr[n - 1] || atrArr[end] || 0, floor);
-    const fPat = isShortTf
+    const h1Pat = h1Cfg && h1Daily ? detectH1Pattern(klines, n - 1, atrArr, mode) : null;
+    const fPat = h1Cfg ? (h1Pat && h1Aligned(h1Pat.dir, h1Daily[end], e20[end], e50[end]) ? h1Pat : null) : isShortTf
       ? (detectSweepPattern(klines, n - 1, atrArr, 8) ||
         detectBarPattern(klines, n - 1, atrArr, 'classic') ||
         (tf === '5m' ? detectBbSnapPattern(klines, n - 1, fAt, boll) : null))
       : (detectBarPattern(klines, n - 1, atrArr, mode) || detectLowLatencyPattern(klines, n - 1, atrArr, e9, e20));
-    const skipForming = fPat && (isShortTf
+    const skipForming = fPat && !h1Cfg && (isShortTf
       ? (isStrict ? !STRICT_SHORT_CODES.has(fPat.code) : !CORE_SHORT_CODES.has(fPat.code))
       : (fPat.code === 'inside_up' || fPat.code === 'inside_dn' ||
         (isStrict && (fPat.code === 'pb_reject_up' || fPat.code === 'pb_reject_dn'))));
-    if (fPat && !skipForming && (!active || active.dir !== fPat.dir)) {
+    if (fPat && !skipForming && (!gate || gateNow === fPat.dir) && (!active || active.dir !== fPat.dir)) {
       forming = fPat;
     }
   }
@@ -1018,12 +1110,13 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
 
   const lastBar = klines[n - 1];
   const livePx = (ticker && Number.isFinite(ticker.last) && ticker.last > 0) ? ticker.last : lastBar.c;
-  const liveSess = sessionProfileForTs(now, tf);
+  const liveSess = h1Cfg ? h1Session(now, h1Cfg, isStrict) : sessionProfileForTs(now, tf);
   const atEnd = Math.max(atrArr[end] || 0, floor);
 
   // 空仓时给出参考建议（趋势回踩或压力/支撑反转观察）
   let watch = null;
-  if (!active && livePx != null && trendDir !== 0 && !chopFiltered) {
+  const h1Off = !!h1Cfg && (!h1Daily || !h1Aligned(trendDir, h1Daily[end], e20[end], e50[end]));
+  if (!active && livePx != null && trendDir !== 0 && !chopFiltered && !h1Off && (!gate || gateNow === trendDir)) {
     let wDir = trendDir;
     let wKind = 'trend';
     const watchBlocked = useWall && (mode === 'safe'
@@ -1073,7 +1166,9 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
   const totalClosed = stats.total;
   const wins = stats.wins;
 
-  let rfSignal = chopFiltered ? '震荡过滤 · 观望' : '观望等待';
+  let rfSignal = h1Cfg && !h1Daily ? '等待日线数据'
+    : (h1Off ? '日线与 1 小时不同向 · 观望' : (chopFiltered ? '震荡过滤 · 观望' : '观望等待'));
+  if (gate) rfSignal = gateWaitText({ ready: gate.ready, dir: gateNow });
   if (active) {
     const barsHeld = end - active.i;
     if (barsHeld === 0) rfSignal = active.dir > 0 ? '新触发做多' : '新触发做空';
@@ -1115,6 +1210,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
     totalClosed,
     wins,
     usedSess.id,
+    gate ? 'g' + gateNow + (gate.ready ? '' : '?') : '',
   ].join('|');
 
   return {
@@ -1135,6 +1231,8 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
     rfFilt: rf.filt,
     er: erNow,
     chopFiltered: chopFiltered,
+    h1Ready: h1Cfg ? !!h1Daily : null,
+    gate: gate ? { ready: gate.ready, dir: gateNow } : null,
     marks: marks.slice(-12),
     history: history,
     stats: stats,
@@ -1146,11 +1244,122 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride) {
   };
 }
 
+// 计划只在 K 线收盘时结算。用正在走的那根把持仓往前推一步，得到盘中的实际状态（可能已触 TP1 或已离场）；
+// 返回副本，不改动原订单
+export function liveOrder(order, bar, live) {
+  if (!order || !bar || bar.t <= order.t) return order || null;
+  const o = { ...order };
+  const c = Number.isFinite(live) ? live : bar.c;
+  stepOrder(o, { ...bar, c: c, h: Math.max(bar.h, c), l: Math.min(bar.l, c) }, o.i + 1, o.atr * BE_CUSHION_ATR);
+  return o;
+}
+
+// computePatternPlan 内部按 state.tf 判断周期；在别的周期上算 1h 计划时临时切换，同步算完即还原
+function h1Plan(bars, ticker, now, mode, daily) {
+  const tf = state.tf;
+  state.tf = '1h';
+  try {
+    return computePatternPlan(bars, ticker, now, mode, { daily: daily });
+  } finally {
+    state.tf = tf;
+  }
+}
+
+export function h1Gated(tf, mode) {
+  const cfg = mkt().patternH1;
+  return mode === 'classic' && !!cfg && (cfg.gateTfs || []).indexOf(tf) >= 0;
+}
+
+// 逐根给出 1 小时开关的方向：该根收盘时，1h 经典单仍在场则为其方向，否则 0。
+// 小时走到一半时，用本小时内已走出的短周期 K 线推进，与面板「1小时信号」的盘中状态同一口径，不看这根之后的数据
+export function h1GateDirs(klines, h1, orders) {
+  const n = klines.length;
+  const dirs = new Int8Array(n);
+  const HOUR = 3600;
+  for (let q = 0; q < orders.length; q++) {
+    const s = orders[q];
+    const o = { ...s, sl: s.origSl, hitTp1: false, hitTp1I: -1, breakeven: false, status: 'open', exitI: -1, exitPx: null };
+    const be = s.atr * BE_CUSHION_ATR;
+    // 二分找到 1h 信号收盘之后的第一根
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (klines[m].t < s.t + HOUR) lo = m + 1;
+      else hi = m;
+    }
+    let j = lo;
+    // 已离场的单走到离场那一小时为止；在场的单走到图上最后一根
+    for (let i = s.i + 1; s.exitI < 0 || i <= s.exitI; i++) {
+      const bar = h1[i];
+      const start = bar ? bar.t : (j < n ? Math.floor(klines[j].t / HOUR) * HOUR : null);
+      if (start == null) break;
+      let part = null;
+      for (; j < n && klines[j].t < start + HOUR; j++) {
+        const k = klines[j];
+        if (k.t < start) continue;
+        part = part
+          ? { t: start, o: part.o, h: Math.max(part.h, k.h), l: Math.min(part.l, k.l), c: k.c }
+          : { t: start, o: k.o, h: k.h, l: k.l, c: k.c };
+        if (!stepOrder({ ...o }, part, i, be)) dirs[j] = s.dir;
+      }
+      if (j >= n) break;
+      if (stepOrder(o, bar || part, i, be)) break;
+    }
+  }
+  return dirs;
+}
+
+// 由 1h K 线直接算出开关（离线回测用；页面走 liveH1Gate）
+export function h1GateFor(klines, h1, now, daily) {
+  const plan = h1Plan(h1, null, now, 'classic', daily);
+  const orders = plan.ok ? plan.history.concat(plan.active ? [plan.active] : []) : [];
+  return { ready: !!(plan.ok && plan.h1Ready), dirs: h1GateDirs(klines, h1, orders) };
+}
+
+// 页面用：1h 计划沿用 getH1Signal 的缓存，最后一根直接取面板显示的盘中状态，保证两处一致
+function liveH1Gate(klines, h1Sig) {
+  const h1 = (state.mtf && state.mtf['1h']) || [];
+  const orders = h1Sig.ok ? h1Sig.history.concat(h1Sig.active ? [h1Sig.active] : []) : [];
+  const dirs = h1GateDirs(klines, h1, orders);
+  const o = h1Sig.liveActive;
+  if (dirs.length) dirs[dirs.length - 1] = o && o.status === 'open' ? o.dir : 0;
+  return { ready: !!(h1Sig.ok && h1Sig.h1Ready), dirs: dirs };
+}
+
+// 在其它周期的图上读取 1 小时信号，用推送维护的 1h / 1d K 线计算；没有 1h 规则的品种返回 null。
+// xaudz 只有 1 分钟，按经典档取
+export function getH1Signal(ticker) {
+  if (!mkt().patternH1) return null;
+  const cur = normalizePatternMode(state.patternMode);
+  const mode = cur === 'xaudz' ? 'classic' : cur;
+  const bars = (state.mtf && state.mtf['1h']) || [];
+  const daily = (state.mtf && state.mtf['1d']) || [];
+  const last = bars[bars.length - 1];
+  const dLast = daily[daily.length - 1];
+  const live = ticker && Number.isFinite(ticker.last) ? ticker.last : null;
+  const now = Date.now();
+  // 末根是否已收盘只随时间变化，要进缓存键，否则收盘后仍沿用旧结果
+  const closed = !!last && now >= (last.t + 3600) * 1000;
+  const key = [state.mkt, mode, bars.length, last && last.t, last && last.h, last && last.l, last && last.c, closed,
+    daily.length, dLast && dLast.t, live].join(':');
+  if (state._h1SignalKey === key && state._h1Signal) return state._h1Signal;
+  const pack = h1Plan(bars, ticker, now, mode, daily);
+  pack.observeOnly = patternObserveOnly(state.mkt, '1h', mode);
+  pack.liveActive = closed ? pack.active : liveOrder(pack.active, last, live);
+  state._h1SignalKey = key;
+  state._h1Signal = pack;
+  return pack;
+}
+
 export function getPatternPlan(klines, ticker) {
   const last = klines && klines[klines.length - 1];
   const live = ticker && Number.isFinite(ticker.last) ? ticker.last : (last && last.c);
   const mode = normalizePatternMode(state.patternMode);
   const now = Date.now();
+  const daily = patternH1Cfg(state.tf) ? ((state.mtf && state.mtf['1d']) || []) : null;
+  const dLast = daily && daily[daily.length - 1];
+  const h1Sig = klines && klines.length && h1Gated(state.tf, mode) ? getH1Signal(ticker) : null;
   const key = [
     mode,
     klines && klines.length,
@@ -1163,9 +1372,13 @@ export function getPatternPlan(klines, ticker) {
     state.tf,
     state.mkt,
     mode === 'xaudz' ? xaudzClosedEnd(klines, now) : '',
+    dLast ? daily.length + '@' + dLast.t : '',
+    h1Sig ? state._h1SignalKey : '',
   ].join(':');
   if (state._patternKey === key && state._pattern) return state._pattern;
-  const pack = computePatternPlan(klines, ticker, now, mode);
+  const pack = computePatternPlan(klines, ticker, now, mode, { daily: daily, gate: h1Sig ? liveH1Gate(klines, h1Sig) : null });
+  // 浮窗、主图、悬停与信号线统一读这个标记；计算与离线回测不受影响
+  pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode);
   state._patternKey = key;
   state._pattern = pack;
   return pack;

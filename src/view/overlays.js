@@ -2,6 +2,7 @@ import { px } from '../core/format.js';
 import { guideHeader, guideLine } from '../indicators/div3.js';
 import { fibNear, fibRatioText } from '../indicators/fib.js';
 import { patSrTitle } from '../indicators/pattern-sr.js';
+import { patternWording } from '../indicators/pattern-status.js';
 import { PAD } from '../state.js';
 import { svgEl } from './svg.js';
 
@@ -879,7 +880,7 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
         key: 'entry', price: active.entry, yy: yEntry,
         color: '#b45309',
         dash: '', w: '1.85',
-        lab: '入场(' + px(active.entry) + ')',
+        lab: (pack.observeOnly ? '参考(' : '入场(') + px(active.entry) + ')',
       },
       {
         key: 'tp1', price: active.tp1, yy: yTp1,
@@ -1184,7 +1185,7 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
           y2: row.yy.toFixed(1),
           stroke: row.color,
           'stroke-width': row.w,
-          'stroke-dasharray': row.dash,
+          'stroke-dasharray': pack.observeOnly ? '5 4' : row.dash,
           opacity: row.key === 'entry' ? '.95' : '.88',
         }));
       };
@@ -1281,8 +1282,9 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
       opacity: isActive ? '1' : '.78',
     });
     const title = svgEl('title', {});
-    title.textContent = (isLong ? '做多信号' : '做空信号') + ' · ' + mk.pattern.name +
-      '\n开仓: ' + px(mk.entry) + '  止损: ' + px(mk.sl) +
+    title.textContent = (pack.observeOnly ? '仅观察 · ' : '') +
+      patternWording(isLong ? '做多信号' : '做空信号', pack.observeOnly) + ' · ' + mk.pattern.name +
+      (pack.observeOnly ? '\n参考: ' : '\n开仓: ') + px(mk.entry) + '  止损: ' + px(mk.sl) +
       '\nTP1: ' + px(mk.tp1) + '  TP2: ' + px(mk.tp2) +
       '\n时段: ' + (mk.session ? mk.session.name : '');
     gMk.appendChild(title);
@@ -1312,18 +1314,21 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
       width: String(pillW),
       height: String(pillH),
       rx: '3',
-      fill: fill,
+      // 仅观察用空心气泡，与实心的开单信号区分
+      fill: pack.observeOnly ? 'var(--bg)' : fill,
+      stroke: fill,
+      'stroke-width': pack.observeOnly ? '1.2' : '0',
     }));
     const lab = svgEl('text', {
       x: xc.toFixed(1),
       y: (pillTop + 10.2).toFixed(1),
-      fill: '#ffffff',
+      fill: pack.observeOnly ? fill : '#ffffff',
       'font-size': '9.5',
       'font-weight': '750',
       'font-family': 'var(--font)',
       'text-anchor': 'middle',
     });
-    lab.textContent = isLong ? 'Buy' : 'Sell';
+    lab.textContent = pack.observeOnly ? (isLong ? '偏多' : '偏空') : (isLong ? 'Buy' : 'Sell');
     gMk.appendChild(lab);
     svg.appendChild(gMk);
   });

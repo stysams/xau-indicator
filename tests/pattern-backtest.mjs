@@ -88,7 +88,7 @@ const bar = (o, h, l, c) => ({ t: 0, o, h, l, c });
 
 // 4. 无未来函数：只看前缀与看全量时，前缀内已平仓的订单必须完全一致
 {
-  const bars = randomWalkOHLC({ n: 4000, seed: 20261201, vol: 0.6, step: 60 });
+  const bars = randomWalkOHLC({ n: 4000, seed: 20261201, vol: 3, step: 60 });
   for (const mode of ['classic', 'safe', 'strict']) {
     const cut = 2600;
     const pre = runPlan(bars.slice(0, cut), 'xau', '1m', mode).history;
@@ -105,7 +105,7 @@ const bar = (o, h, l, c) => ({ t: 0, o, h, l, c });
   let passes = 0;
   let bars = null;
   for (const seed of [7, 11, 23, 42]) {
-    bars = randomWalkOHLC({ n: 16000, seed, vol: 0.6, step: 60 });
+    bars = randomWalkOHLC({ n: 16000, seed, vol: 3, step: 60 });
     for (const mode of ['classic', 'safe', 'strict']) {
       const r = evaluate(bars, 'xau', '1m', mode, { market: noCost, draws: 3000 });
       assert(r.ok, mode + ' 随机漫步回测应能运行');

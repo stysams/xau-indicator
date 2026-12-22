@@ -8,6 +8,7 @@ import { getHkld } from '../indicators/hkld.js';
 import { getHold } from '../indicators/hold.js';
 import { getHs, hsNeckAt } from '../indicators/hs.js';
 import { getPatSr } from '../indicators/pattern-sr.js';
+import { patternWording } from '../indicators/pattern-status.js';
 import { getPatternPlan } from '../indicators/pattern.js';
 import { getPoc } from '../indicators/poc.js';
 import { getPb } from '../indicators/pb.js';
@@ -1593,10 +1594,11 @@ export function showTip(e, klines) {
     const gi = i + i0;
     const hit = pack && (pack.marks || []).find((mk) => mk.i === gi);
     if (hit) {
-      extra += '<br>形态开单 ' + (hit.dir > 0 ? '做多' : '做空') + ' · ' + hit.pattern.name +
-        '（开 ' + px(hit.entry) + ' / 损 ' + px(hit.sl) + ' / TP1 ' + px(hit.tp1) + ' / TP2 ' + px(hit.tp2) + '）';
+      extra += '<br>' + (pack.observeOnly ? '形态仅观察 ' : '形态开单 ') +
+        patternWording(hit.dir > 0 ? '做多' : '做空', pack.observeOnly) + ' · ' + hit.pattern.name +
+        (pack.observeOnly ? '（参考 ' : '（开 ') + px(hit.entry) + ' / 损 ' + px(hit.sl) + ' / TP1 ' + px(hit.tp1) + ' / TP2 ' + px(hit.tp2) + '）';
     } else if (pack && pack.ok) {
-      extra += '<br>形态开单 ' + pack.label;
+      extra += '<br>' + (pack.observeOnly ? '形态仅观察 ' : '形态开单 ') + patternWording(pack.label, pack.observeOnly);
     }
   }
   const aiHit = aiTooltipLineForBar(k);

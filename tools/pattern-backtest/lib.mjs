@@ -6,6 +6,8 @@ import {
   BE_CUSHION_ATR,
   PATTERN_STATS_MIN_N,
   computePatternPlan,
+  h1GateFor,
+  h1Gated,
   stepOrder,
   summarizeTrades,
   tradeCostPx,
@@ -63,14 +65,16 @@ export function loadBars(dataDir, mktId, tf) {
   return out;
 }
 
-export function runPlan(bars, mktId, tf, mode) {
+// h1：1 小时 K 线，经典档的 1 小时开关要用；不传则按无开关计算
+export function runPlan(bars, mktId, tf, mode, h1) {
   const prev = { mkt: state.mkt, tf: state.tf };
   state.mkt = mktId;
   state.tf = tf;
   try {
     // 「现在」放在最后一根收盘之后，所有 K 线都按已收盘处理
     const now = (bars[bars.length - 1].t + 86400) * 1000;
-    return computePatternPlan(bars, null, now, mode);
+    const gate = h1 && h1Gated(tf, mode) ? h1GateFor(bars, h1, now) : null;
+    return computePatternPlan(bars, null, now, mode, { gate });
   } finally {
     state.mkt = prev.mkt;
     state.tf = prev.tf;
@@ -137,7 +141,7 @@ export function verdictOf(train, test, baseTrain, baseTest) {
 export function evaluate(bars, mktId, tf, mode, opts) {
   const o = opts || {};
   const market = o.market || MARKETS[mktId];
-  const plan = runPlan(bars, mktId, tf, mode);
+  const plan = runPlan(bars, mktId, tf, mode, o.h1);
   if (!plan.ok) return { ok: false, reason: plan.label || plan.why };
   const splitI = Math.floor(bars.length * (o.splitFrac || SPLIT_FRAC));
   const closed = plan.history;

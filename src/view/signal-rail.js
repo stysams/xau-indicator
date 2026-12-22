@@ -267,7 +267,7 @@ export function collectSignalEvents(klines) {
         t: mk.t,
         dir: mk.dir,
         kind: 'pattern',
-        lab: (mk.dir > 0 ? '形态多 · ' : '形态空 · ') + (mk.pattern ? mk.pattern.name : ''),
+        lab: (patPack.observeOnly ? '观察 · ' : '') + (mk.dir > 0 ? '形态多 · ' : '形态空 · ') + (mk.pattern ? mk.pattern.name : ''),
         price: mk.entry,
       });
     });
