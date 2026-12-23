@@ -88,9 +88,9 @@ const bar = (o, h, l, c) => ({ t: 0, o, h, l, c });
 
 // 4. 无未来函数：只看前缀与看全量时，前缀内已平仓的订单必须完全一致
 {
-  const bars = randomWalkOHLC({ n: 4000, seed: 20261201, vol: 3, step: 60 });
+  const bars = randomWalkOHLC({ n: 6000, seed: 20261201, vol: 3, step: 60 });
   for (const mode of ['classic', 'safe', 'strict']) {
-    const cut = 2600;
+    const cut = 4200;
     const pre = runPlan(bars.slice(0, cut), 'xau', '1m', mode).history;
     const full = runPlan(bars, 'xau', '1m', mode).history.filter((t) => t.exitI <= cut - 1);
     assert(pre.length > 10, mode + ' 前缀应有足够的已平仓订单');

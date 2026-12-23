@@ -45,7 +45,9 @@ function bar(t, o, h, l, c) {
 // 手工构造的 K 线波动很小，会被成本过滤挡掉；结构类用例先关掉它，过滤本身在第 16 节单独测
 const SHORT_CFG = MARKETS.xau.patternShort;
 const MAX_COST_R = SHORT_CFG.maxCostR;
+const MAX_COST_R_1M = SHORT_CFG.byTf['1m'].maxCostR;
 SHORT_CFG.maxCostR = 0;
+SHORT_CFG.byTf['1m'].maxCostR = 0;
 
 // 1. 时段与倍数检查（北京时间）
 {
@@ -142,25 +144,25 @@ SHORT_CFG.maxCostR = 0;
   const baseT = Math.floor(Date.UTC(2026, 5, 1, 2, 0, 0) / 1000); // BJ 10:00 亚盘
   const klines = [];
   let pxVal = 3780;
-  // 清晰的空头趋势（阶梯下行），随后回抽触及 EMA20 附近走出看跌吞没
+  // 清晰的空头趋势（平稳阶梯下行，避免途中触发吞没），随后回抽走出看跌吞没
   for (let i = 0; i < 36; i++) {
     const o = pxVal;
-    const step = (i % 4 === 3) ? 0.30 : -0.55;
+    const step = -0.50;
     const c = o + step;
-    klines.push(bar(baseT + i * 180, o, Math.max(o, c) + 0.35, Math.min(o, c) - 0.35, c));
+    klines.push(bar(baseT + i * 180, o, o + 0.15, c - 0.15, c));
     pxVal = c;
   }
-  // 反抽触及 EMA20，让 RSI 回到健康区间（> 32）且未偏离均线过远
+  // 反抽后在第 38 根走出大阴看跌吞没（收盘仍在 EMA50 下方）
   const o36 = pxVal;
-  const c36 = o36 + 1.6;
-  klines.push(bar(baseT + 36 * 180, o36, c36 + 0.35, o36 - 0.15, c36));
+  const c36 = o36 + 0.60;
+  klines.push(bar(baseT + 36 * 180, o36, c36 + 0.20, o36 - 0.10, c36));
   const o37 = c36;
-  const c37 = o37 + 0.95;
-  klines.push(bar(baseT + 37 * 180, o37, c37 + 0.4, o37 - 0.15, c37));
-  // 第 38 根：在 EMA20 附近走出大阴看跌吞没，收盘落回 EMA20 下方
+  const c37 = o37 + 0.55;
+  klines.push(bar(baseT + 37 * 180, o37, c37 + 0.25, o37 - 0.10, c37));
+  // 第 38 根：大阴看跌吞没
   const o38 = c37 + 0.05;
-  const c38 = o37 - 1.15;
-  klines.push(bar(baseT + 38 * 180, o38, o38 + 0.2, c38 - 0.15, c38));
+  const c38 = o37 - 0.85;
+  klines.push(bar(baseT + 38 * 180, o38, o38 + 0.15, c38 - 0.15, c38));
   // 第 39 根：先小幅持有（尚未触 TP1）
   const c39 = c38 - 0.3;
   klines.push(bar(baseT + 39 * 180, c38, c38 + 0.2, c39 - 0.1, c39));
@@ -169,18 +171,15 @@ SHORT_CFG.maxCostR = 0;
   assert(plan.ok, '样本充足时计算成功');
   assert(plan.session.id === 'asia', '当前时段为亚盘');
   assert(plan.trendDir === -1 && plan.trendLab === '空头趋势', '趋势方向为空头趋势');
-  assert(plan.active && plan.active.dir === -1, '存在顺势空头持仓订单');
+  assert(plan.active && plan.active.dir === -1 && plan.active.i === 38, '存在第 38 根顺势空头持仓订单');
   assert(plan.active.sl > plan.active.entry, '空单止损高于开仓价');
   assert(plan.active.tp1 < plan.active.entry && plan.active.tp2 < plan.active.tp1, '空单 TP1 < 开仓 且 TP2 < TP1');
   const distSl = plan.active.origSl - plan.active.entry;
   const distTp1 = plan.active.entry - plan.active.tp1;
   const distTp2 = plan.active.entry - plan.active.tp2;
-  const base5 = SESSION_PROFILES.asia.slMult * SHORT_CFG.slScale;
-  const minSl = plan.active.atr * base5 * 0.85;
-  const maxSl = plan.active.atr * (base5 + 0.30);
-  assert(distSl >= minSl - 1e-6 && distSl <= maxSl + 1e-6, '止损应位于双向限幅区间 [0.85×base, base+0.30] ATR 内');
-  approx(distTp1 / distSl, SHORT_CFG.tp1R, { tol: 1e-6, label: '短周期第一止盈应为配置的 R 倍数' });
-  approx(distTp2 / distSl, SHORT_CFG.tp2R, { tol: 1e-6, label: '第二止盈按盘口盈亏比等比映射' });
+  approx(distSl, plan.active.atr * SHORT_CFG.slMult, { tol: 1e-6, label: '短周期应采用固定 ATR 止损倍数' });
+  approx(distTp1 / distSl, 1.0, { tol: 1e-6, label: 'TP1 应与止损严格 1:1' });
+  approx(distTp2 / distSl, SHORT_CFG.tp2R, { tol: 1e-6, label: '第二止盈按配置的 R 倍数等比映射' });
   assert(plan.pnlPts > 0 && plan.pnlPct > 0, '空单价格下跌时浮盈为正');
 
   // 追加一根触及 TP1 但未到 TP2 的 K 线，验证止损自动移至盈利侧保本锁盈（含 0.05 ATR 锁利缓冲）
@@ -335,21 +334,21 @@ SHORT_CFG.maxCostR = 0;
   let pxVal = 3780;
   for (let i = 0; i < 36; i++) {
     const o = pxVal;
-    const step = (i % 4 === 3) ? 0.30 : -0.55;
+    const step = -0.50;
     const c = o + step;
-    klines.push(bar(baseT + i * 180, o, Math.max(o, c) + 0.35, Math.min(o, c) - 0.35, c));
+    klines.push(bar(baseT + i * 180, o, o + 0.15, c - 0.15, c));
     pxVal = c;
   }
   const o36 = pxVal;
-  const c36 = o36 + 1.6;
-  klines.push(bar(baseT + 36 * 180, o36, c36 + 0.35, o36 - 0.15, c36));
+  const c36 = o36 + 0.60;
+  klines.push(bar(baseT + 36 * 180, o36, c36 + 0.20, o36 - 0.10, c36));
   const o37 = c36;
-  const c37 = o37 + 0.95;
+  const c37 = o37 + 0.55;
   // 让触发前一根带更长上影，检验 Sell 气泡是否避开相邻棒的影线
-  klines.push(bar(baseT + 37 * 180, o37, c37 + 1.1, o37 - 0.15, c37));
+  klines.push(bar(baseT + 37 * 180, o37, c37 + 1.1, o37 - 0.10, c37));
   const o38 = c37 + 0.05;
-  const c38 = o37 - 1.15;
-  klines.push(bar(baseT + 38 * 180, o38, o38 + 0.2, c38 - 0.15, c38));
+  const c38 = o37 - 0.85;
+  klines.push(bar(baseT + 38 * 180, o38, o38 + 0.15, c38 - 0.15, c38));
   const c39 = c38 - 0.3;
   klines.push(bar(baseT + 39 * 180, c38, c38 + 0.2, c39 - 0.1, c39));
 
@@ -512,65 +511,66 @@ SHORT_CFG.maxCostR = 0;
   assert(plan.marks.length === 1, '被忽略的同向重复信号不应重复写入 marks');
 }
 
-// 12. 宽影线触发防插针扩损时，止损仍不超过 +0.30 ATR 上限，且 TP1 仍按 R 倍数等比映射
+// 12. 非固定止损周期（如 4h）宽影线触发防插针扩损时，止损不超过 +0.30 ATR 上限，且 TP1 与止损保持 1:1
 {
-  state.tf = '5m';
+  state.tf = '4h';
   state.mkt = 'xau';
   const baseT = Math.floor(Date.UTC(2026, 5, 1, 2, 0, 0) / 1000); // BJ 10:00 亚盘
   const klines = [];
   let pxVal = 3780;
   for (let i = 0; i < 36; i++) {
     const o = pxVal;
-    const step = (i % 4 === 3) ? 0.30 : -0.55;
+    const step = -0.50;
     const c = o + step;
-    klines.push(bar(baseT + i * 180, o, Math.max(o, c) + 0.35, Math.min(o, c) - 0.35, c));
+    klines.push(bar(baseT + i * 14400, o, o + 0.15, c - 0.15, c));
     pxVal = c;
   }
   const o36 = pxVal;
-  const c36 = o36 + 1.6;
-  klines.push(bar(baseT + 36 * 180, o36, c36 + 0.35, o36 - 0.15, c36));
+  const c36 = o36 + 0.60;
+  klines.push(bar(baseT + 36 * 14400, o36, c36 + 0.20, o36 - 0.10, c36));
   const o37 = c36;
-  const c37 = o37 + 0.95;
-  // 前一根带长上影，拉高形态极值，使结构止损触发上限夹紧
-  klines.push(bar(baseT + 37 * 180, o37, c37 + 1.8, o37 - 0.15, c37));
+  const c37 = o37 + 1.05;
+  // 前一根实体较大且带长上影（不触发流星线），拉高形态极值使第 38 根吞没的结构止损触发上限夹紧
+  klines.push(bar(baseT + 37 * 14400, o37, c37 + 1.35, o37 - 0.10, c37));
   const o38 = c37 + 0.05;
-  const c38 = o37 - 1.15;
-  klines.push(bar(baseT + 38 * 180, o38, o38 + 0.2, c38 - 0.15, c38));
+  const c38 = o37 - 1.20;
+  klines.push(bar(baseT + 38 * 14400, o38, o38 + 0.15, c38 - 0.15, c38));
   const c39 = c38 - 0.2;
-  klines.push(bar(baseT + 39 * 180, c38, c38 + 0.15, c39 - 0.1, c39));
+  klines.push(bar(baseT + 39 * 14400, c38, c38 + 0.15, c39 - 0.1, c39));
 
   const plan = computePatternPlan(klines, { last: c39 }, Date.UTC(2026, 5, 1, 2, 33, 0), 'strict');
   assert(plan.active && plan.active.dir === -1 && plan.active.i === 38, '长影吞没序列应在第 38 根触发空头持仓');
   const distSl = plan.active.origSl - plan.active.entry;
   const distTp1 = plan.active.entry - plan.active.tp1;
-  const base = SESSION_PROFILES.asia.slMult * SHORT_CFG.slScale;
+  const base = plan.active.session.slMult;
   approx(distSl, plan.active.atr * (base + 0.30), { tol: 1e-6, label: '长影线防插针止损应被上限夹紧在基础止损 + 0.30 ATR' });
-  approx(distTp1, distSl * SHORT_CFG.tp1R, { tol: 1e-6, label: '触发结构扩损后 TP1 仍按 R 倍数映射' });
+  approx(distTp1, distSl, { tol: 1e-6, label: '触发结构扩损后 TP1 仍与止损严格 1:1' });
 }
 
-// 13. 3 分钟专属优化内核校验：盘口倍数、8 根扫荡优先、未达 TP1 禁提前割肉反手、达 TP1 后锁利反手
+// 13. 3 分钟顺势 1:1 内核校验：8 根顺势扫荡收回、TP1:SL = 1:1、未达 TP1 禁提前割肉反手
 {
   state.tf = '3m';
   state.mkt = 'xau';
   const asiaTs = Date.UTC(2026, 5, 1, 2, 30, 0); // BJ 10:30 亚盘
   const s3Asia = sessionProfileForTs(asiaTs, '3m');
-  approx(s3Asia.slMult, SESSION_PROFILES_3M.asia.slMult * SHORT_CFG.slScale, { tol: 1e-9, label: '3m 应在 3m 盘口配置上放宽止损' });
+  approx(s3Asia.slMult, SHORT_CFG.slMult, { tol: 1e-9, label: '黄金 3m 应使用固定宽止损倍数' });
+  approx(s3Asia.tp1Mult, s3Asia.slMult, { tol: 1e-9, label: '黄金 3m 第一止盈应与止损 1:1' });
   Object.values(SESSION_PROFILES_3M).forEach((s) => {
     approx(s.tp1Mult, s.slMult, { tol: 1e-9, label: '3m ' + s.name + '第一止盈应与止损 1:1' });
   });
 
-  // 构造明确下行后的 8 根流动性扫低收回（满足 ER >= 0.20、z <= 0、rDir <= 52、prev3Drop >= 0.45）
+  // 构造明确多头趋势（EMA20 > EMA50 > EMA100）后回踩刺破前 8 根低点并长下影收回（顺势扫低收回）
   const baseT = Math.floor(Date.UTC(2026, 5, 1, 2, 0, 0) / 1000);
   const klines = [];
-  let pxVal = 3740;
+  let pxVal = 3700;
   for (let i = 0; i < 28; i++) {
     const o = pxVal;
-    const step = (i < 16) ? -0.35 : -0.85;
+    const step = i < 24 ? 0.85 : -0.30;
     const c = o + step;
-    klines.push(bar(baseT + i * 180, o, Math.max(o, c) + 0.35, Math.min(o, c) - 0.35, c));
+    klines.push(bar(baseT + i * 180, o, Math.max(o, c) + 0.15, Math.min(o, c) - 0.15, c));
     pxVal = c;
   }
-  // 第 28 根：刺破前 8 根最低点后长下影强势收回（扫低收回）
+  // 第 28 根：刺破前 8 根最低点后长下影强势收回（顺势扫低收回）
   const prev8Lo = Math.min(...klines.slice(20, 28).map((k) => k.l));
   const swOpen = prev8Lo + 0.35;
   const swLow = prev8Lo - 0.85;
@@ -583,15 +583,13 @@ SHORT_CFG.maxCostR = 0;
   assert(swPat && swPat.dir === 1 && swPat.code === 'sweep_up', 'detectSweepPattern 应识别前 8 根扫低收回');
 
   const planOpen = computePatternPlan(klines, { last: swClose }, (baseT + 29 * 180) * 1000, 'strict');
-  assert(planOpen.ok && planOpen.active && planOpen.active.dir === 1 && planOpen.active.i === 28, '3m 稳健档应在扫低收回棒触发多单');
+  assert(planOpen.ok && planOpen.active && planOpen.active.dir === 1 && planOpen.active.i === 28, '3m 稳健档应在顺势扫低收回棒触发多单');
   assert(planOpen.active.pattern.code === 'sweep_up', '3m 应优先采用扫低收回形态');
-  assert(planOpen.multText === formatSessionMults(s3Asia), '3m 面板倍数文案应与 3m 盘口一致');
+  assert(planOpen.multText === formatSessionMults(s3Asia), '3m 面板倍数文案应与配置一致');
   const slDist3 = planOpen.active.entry - planOpen.active.origSl;
   const tp1Dist3 = planOpen.active.tp1 - planOpen.active.entry;
-  const minSl3 = planOpen.active.atr * s3Asia.slMult * 0.85;
-  const maxSl3 = planOpen.active.atr * (s3Asia.slMult + 0.22);
-  assert(slDist3 >= minSl3 - 1e-6 && slDist3 <= maxSl3 + 1e-6, '3m 止损应位于 [0.85×base, base+0.22] ATR 限幅内');
-  approx(tp1Dist3, slDist3 * SHORT_CFG.tp1R, { tol: 1e-6, label: '3m TP1 应为配置的 R 倍数' });
+  approx(slDist3, planOpen.active.atr * SHORT_CFG.slMult, { tol: 1e-6, label: '3m 止损应采用固定宽止损' });
+  approx(tp1Dist3, slDist3, { tol: 1e-6, label: '3m TP1 应与止损严格 1:1' });
 
   // 第 29 根：未触达 TP1 也未触达 SL，即便出现反向小高点扫高收回，也不得提前割肉平仓
   const midC = planOpen.active.entry + slDist3 * 0.3;
@@ -603,28 +601,14 @@ SHORT_CFG.maxCostR = 0;
     planOpen.active.entry - slDist3 * 0.2,
     midC
   );
-  const planHold = computePatternPlan(klines.concat([barNoFlip]), { last: midC }, (baseT + 30 * 180) * 1000, 'classic');
+  const planHold = computePatternPlan(klines.concat([barNoFlip]), { last: midC }, (baseT + 30 * 180) * 1000, 'strict');
   assert(planHold.active && planHold.active.i === 28 && planHold.history.length === 0, '3m 未达 TP1 前不得提前割肉反手');
 
-  // 追加上涨序列触达 TP1（但不破 TP2）并在高位走出反向扫高收回 -> 应触发盈利反手 flip
+  // 追加上涨序列触达 TP1（但不破 TP2）后进入保本保护状态
   const tp1Px = planOpen.active.tp1;
-  const tp2Px = planOpen.active.tp2;
   const climb1 = bar(baseT + 29 * 180, swClose, tp1Px + 0.2, swClose - 0.1, tp1Px + 0.1);
-  const climb2 = bar(baseT + 30 * 180, tp1Px + 0.1, Math.min(tp2Px - 0.2, tp1Px + 0.7), tp1Px, tp1Px + 0.5);
-  const climb3 = bar(baseT + 31 * 180, tp1Px + 0.5, Math.min(tp2Px - 0.15, tp1Px + 1.0), tp1Px + 0.3, tp1Px + 0.85);
-  const seqBeforeFlip = klines.concat([climb1, climb2, climb3]);
-  const prev8Hi = Math.max(...seqBeforeFlip.slice(seqBeforeFlip.length - 8).map((k) => k.h));
-  const revHi = Math.min(tp2Px - 0.05, prev8Hi + 0.75);
-  const revBar = bar(baseT + 32 * 180, prev8Hi - 0.1, revHi, prev8Hi - 0.9, prev8Hi - 0.7);
-  // 若 revHi 刚好低于 prev8Hi + 0.05（受 tp2Px 限制）则按 classic 校验至少已触 TP1 保本
-  const planAfter = computePatternPlan(seqBeforeFlip.concat([revBar]), { last: revBar.c }, (baseT + 33 * 180) * 1000, 'classic');
-  assert(planAfter.ok, '3m 盈利反手场景计算成功');
-  if (revHi > prev8Hi + 0.15 && planAfter.history.length === 1) {
-    assert(planAfter.history[0].status === 'flip' && planAfter.stats.wins === 1, '3m 触达 TP1 后遇反向扫高收回触发盈利反手并计胜');
-    assert(planAfter.active && planAfter.active.dir === -1, '3m 盈利反手后切换为空头持仓');
-  } else {
-    assert(planAfter.active && planAfter.active.hitTp1 && planAfter.active.breakeven, '3m 触达 TP1 后进入保本保护状态');
-  }
+  const planAfter = computePatternPlan(klines.concat([climb1]), { last: climb1.c }, (baseT + 30 * 180) * 1000, 'strict');
+  assert(planAfter.ok && planAfter.active && planAfter.active.hitTp1 && planAfter.active.breakeven, '3m 触达 TP1 后进入保本保护状态');
 }
 
 // 14. 防追顶护盾校验：严格拦截波段高位追多/低位砸空与双顶压力墙（不因顺 EMA50 旁路），避免防追顶失真
@@ -646,8 +630,8 @@ SHORT_CFG.maxCostR = 0;
   assert(isChasingExtreme(kl, 24, 1, 1.5, bollMock, { lookback: 24, maxPos: 0.65, maxZ: 0.85 }) === true, '防追顶护盾应拦截波段顶部追多');
   assert(isChasingExtreme(kl, 24, -1, 1.5, bollMock, { lookback: 24, maxPos: 0.65, maxZ: 0.85 }) === false, '防追顶护盾不应误拦顶部反手做空');
 
-  // 1m 场景：价格在 EMA50 上方单边震荡推升至区间顶部反复走出看涨吞没 -> classic 放行追多，safe 防追顶必须拦截
-  state.tf = '1m';
+  // 5m 场景：价格在 EMA50 上方单边震荡推升至区间顶部走出看涨吞没/突破 -> classic 放行，safe 防追顶必须拦截
+  state.tf = '5m';
   state.mkt = 'xau';
   const baseT = Math.floor(Date.UTC(2026, 5, 1, 2, 0, 0) / 1000);
   const chaseBars = [];
@@ -656,13 +640,13 @@ SHORT_CFG.maxCostR = 0;
     const o = p;
     const step = i === 38 ? -0.45 : (i === 39 ? 1.25 : (i % 2 === 0 ? 0.55 : -0.15));
     const c = o + step;
-    chaseBars.push(bar(baseT + i * 60, o, Math.max(o, c) + 0.15, Math.min(o, c) - 0.15, c));
+    chaseBars.push(bar(baseT + i * 300, o, Math.max(o, c) + 0.15, Math.min(o, c) - 0.15, c));
     p = c;
   }
-  const pClassic = computePatternPlan(chaseBars, { last: p }, (baseT + 41 * 60) * 1000, 'classic');
-  const pSafe = computePatternPlan(chaseBars, { last: p }, (baseT + 41 * 60) * 1000, 'safe');
-  assert(pClassic.marks.length > 0 && pClassic.active && pClassic.active.dir === 1, '1m 经典档在连涨推升段吞没应触发多单');
-  assert(pSafe.marks.length < pClassic.marks.length && !pSafe.active, '1m 防追顶档必须拦截波段顶部追多，不得与经典档雷同失真');
+  const pClassic = computePatternPlan(chaseBars, { last: p }, (baseT + 41 * 300) * 1000, 'classic');
+  const pSafe = computePatternPlan(chaseBars, { last: p }, (baseT + 41 * 300) * 1000, 'safe');
+  assert(pClassic.marks.length > 0 && pClassic.active && pClassic.active.dir === 1, '5m 经典档在连涨推升段应触发多单');
+  assert(pSafe.marks.length < pClassic.marks.length && !pSafe.active, '5m 防追顶档必须拦截波段顶部追多，不得与经典档雷同失真');
 }
 
 // 15. 布林 ±2σ 外轨刺破收回识别 + 15m 顺势均线回踩通道校验
@@ -700,27 +684,29 @@ SHORT_CFG.maxCostR = 0;
     bars15.push(bar(baseT + (34 + k) * 900, o, o + 0.4, c - 0.5, c));
     pxVal = c;
   }
-  // 第 38 根小阳止跌、第 39 根强阳收复 EMA9（回踩 EMA20 后顺势再启动）
+  // 第 38 根小阴止跌、第 39 根强阳看涨吞没（回踩后顺势再启动）
   const o38 = pxVal;
-  const c38 = o38 + 1.0;
-  bars15.push(bar(baseT + 38 * 900, o38, c38 + 0.4, o38 - 0.5, c38));
-  const o39 = c38;
-  const c39 = o39 + 3.0;
-  bars15.push(bar(baseT + 39 * 900, o39, c39 + 0.3, o39 - 0.5, c39));
+  const c38 = o38 - 1.2;
+  bars15.push(bar(baseT + 38 * 900, o38, o38 + 0.2, c38 - 0.3, c38));
+  const o39 = c38 - 0.05;
+  const c39 = o38 + 1.6;
+  bars15.push(bar(baseT + 39 * 900, o39, c39 + 0.3, o39 - 0.2, c39));
   const plan15 = computePatternPlan(bars15, { last: c39 }, (baseT + 40 * 900) * 1000, 'strict');
-  assert(plan15.ok && plan15.active && plan15.active.dir === 1 && plan15.active.i === 39, '15m 稳健档应在顺势回踩均线强阳收回后触发多单');
+  assert(plan15.ok && plan15.active && plan15.active.dir === 1 && plan15.active.i === 39, '15m 稳健档应在顺势回调吞没后触发多单');
 }
 
-// 16. 短周期宽止损 + 近 TP1 只对配置了 patternShort 的品种生效；成本占比过高的单不开
+// 16. 黄金 1m 紧凑 2 ATR + 3m/5m/15m 4 ATR 宽止损与 1:1 TP1 只对配置了 patternShort 的品种生效；成本占比过高的单不开
 {
   const ts = Date.UTC(2026, 5, 1, 2, 30, 0); // 亚盘
   state.mkt = 'xau';
-  ['1m', '3m', '5m'].forEach((tf) => {
+  ['1m', '3m', '5m', '15m'].forEach((tf) => {
     const s = sessionProfileForTs(ts, tf);
-    approx(s.tp1Mult / s.slMult, SHORT_CFG.tp1R, { tol: 1e-9, label: tf + ' TP1 的 R 倍数' });
-    approx(s.tp2Mult / s.slMult, SHORT_CFG.tp2R, { tol: 1e-9, label: tf + ' TP2 的 R 倍数' });
+    const cfg = (SHORT_CFG.byTf && SHORT_CFG.byTf[tf]) ? { ...SHORT_CFG, ...SHORT_CFG.byTf[tf] } : SHORT_CFG;
+    approx(s.slMult, cfg.slMult, { tol: 1e-9, label: tf + ' 固定止损倍数' });
+    approx(s.tp1Mult / s.slMult, 1.0, { tol: 1e-9, label: tf + ' TP1 应与止损严格 1:1' });
+    approx(s.tp2Mult / s.slMult, cfg.tp2R, { tol: 1e-9, label: tf + ' TP2 的 R 倍数' });
   });
-  assert(sessionProfileForTs(ts, '15m') === SESSION_PROFILES.asia, '15m 不受短周期配置影响');
+  assert(sessionProfileForTs(ts, '4h') === SESSION_PROFILES.asia, '4h 不受日内宽止损配置影响');
   ['eth', 'btc'].forEach((m) => {
     state.mkt = m;
     assert(sessionProfileForTs(ts, '5m') === SESSION_PROFILES.asia, m + ' 沿用原倍数');
@@ -728,14 +714,15 @@ SHORT_CFG.maxCostR = 0;
   state.mkt = 'xau';
 
   SHORT_CFG.maxCostR = MAX_COST_R;
+  SHORT_CFG.byTf['1m'].maxCostR = MAX_COST_R_1M;
   const limit = MARKETS.xau.patternCost.px / MAX_COST_R;
   assert(costTooHigh({ entry: 3600, origSl: 3600 - limit * 0.99 }, MARKETS.xau), '止损太近、成本超限应拦截');
   assert(!costTooHigh({ entry: 3600, origSl: 3600 + limit * 1.01 }, MARKETS.xau), '止损够远应放行');
   assert(!costTooHigh({ entry: 2000, origSl: 1999 }, MARKETS.eth), '未配置的品种不拦截');
 
-  // 同一段行情：打开过滤后，成交的每一单成本都在上限内
+  // 同一段低波动行情：打开过滤后，成交的每一单成本都在上限内
   state.tf = '5m';
-  const bars = randomWalkOHLC({ n: 6000, seed: 77, vol: 1.8, step: 300 });
+  const bars = randomWalkOHLC({ n: 6000, seed: 77, vol: 1.35, step: 300 });
   const now = (bars[bars.length - 1].t + 86400) * 1000;
   const on = computePatternPlan(bars, null, now, 'classic').history;
   SHORT_CFG.maxCostR = 0;
@@ -745,6 +732,25 @@ SHORT_CFG.maxCostR = 0;
   assert(off.some((o) => costR(o) > MAX_COST_R), '对照组应含成本超限的单');
   assert(on.length > 20, '打开过滤后仍应有成交：' + on.length);
   assert(on.every((o) => costR(o) <= MAX_COST_R + 1e-9), '打开过滤后不应再有成本超限的单');
+}
+
+// 17. 1m 经典档结合大区间支撑压力位：180 根内信号明显多于纯回踩档，且严格保持 TP1:SL = 1:1
+{
+  state.mkt = 'xau';
+  state.tf = '1m';
+  const bars = randomWalkOHLC({ n: 1800, seed: 20261222, vol: 2.6, step: 60 });
+  const now = (bars[bars.length - 1].t + 86400) * 1000;
+  const pClassic = computePatternPlan(bars, null, now, 'classic');
+  const pSafe = computePatternPlan(bars, null, now, 'safe');
+  const classicCount = pClassic.history.length + (pClassic.active ? 1 : 0);
+  const safeCount = pSafe.history.length + (pSafe.active ? 1 : 0);
+  assert(classicCount > safeCount * 1.8, '1m 经典档结合大区间支压后开单数应明显多于防追顶档：' + classicCount + ' vs ' + safeCount);
+  assert(pClassic.history.some((o) => /^sr_(sweep|bounce)_(up|dn)$/.test(o.pattern.code)), '1m 经典档应能由大区间支撑压力位触发信号');
+  pClassic.history.forEach((o) => {
+    const slDist = Math.abs(o.entry - o.origSl);
+    const tp1Dist = Math.abs(o.tp1 - o.entry);
+    approx(tp1Dist, slDist, { tol: 1e-6, label: '1m 经典档每单 TP1 与止损必须严格 1:1' });
+  });
 }
 
 console.log('PASS pattern-plan');

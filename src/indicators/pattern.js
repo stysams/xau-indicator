@@ -1,6 +1,6 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
-import { bollCore, ema, rsiSeries } from '../core/math.js';
+import { bollCore, ema } from '../core/math.js';
 import { tzParts } from '../core/session.js';
 import { mkt, state } from '../state.js';
 import { dailyTrendDirs, detectH1Breakout } from './pattern-h1.js';
@@ -129,45 +129,41 @@ const ANTI_WICK_MAX_EXTRA_ATR = 0.30;
 const ANTI_WICK_MAX_EXTRA_ATR_3M = 0.22;
 const STRUCT_SL_MIN_RATIO = 0.85;
 
-// 分钟级短周期（1m/3m/5m）高胜率核心形态白名单（流动性扫荡收回 + 极值反转形态 + 5m 布林外轨收回）
-const CORE_SHORT_CODES = new Set([
-  'sweep_up', 'sweep_dn',
-  'bull_engulf', 'bear_engulf',
-  'hammer', 'shooting_star',
-  'piercing', 'dark_cloud',
-  'bb_snap_up', 'bb_snap_dn',
-]);
-const STRICT_SHORT_CODES = new Set([
-  'sweep_up', 'sweep_dn',
-  'bull_engulf', 'bear_engulf',
-  'hammer', 'shooting_star',
-  'bb_snap_up', 'bb_snap_dn',
-]);
-const STRICT_3M_ER_MIN = 0.16;
 const SHORT_TFS = new Set(['1m', '3m', '5m']);
+
+function shortCfgFor(tf, market) {
+  const sc = market && market.patternShort;
+  if (!sc) return null;
+  const hit = sc.tfs ? sc.tfs.indexOf(tf) >= 0 : SHORT_TFS.has(tf);
+  if (!hit) return null;
+  return (sc.byTf && sc.byTf[tf]) ? { ...sc, ...sc.byTf[tf] } : sc;
+}
 
 export function sessionProfileForTs(tsMs, tf) {
   const t = Number.isFinite(tsMs) ? tsMs : Date.now();
   const bj = tzParts('Asia/Shanghai', new Date(t));
   const h = bj.h;
-  const table = tf === '3m' ? SESSION_PROFILES_3M : SESSION_PROFILES;
+  const market = mkt();
+  const sc = shortCfgFor(tf, market);
+  const table = (tf === '3m' && !sc) ? SESSION_PROFILES_3M : SESSION_PROFILES;
   let sess = table.us;
   if (h >= 6 && h < 15) sess = table.asia;
   else if (h >= 15 && h < 20) sess = table.europe;
   else if (h >= 20 && h < 24) sess = table.overlap;
-  return SHORT_TFS.has(tf) ? shortTfProfile(sess, mkt().patternShort) : sess;
+  return sc ? shortTfProfile(sess, sc) : sess;
 }
 
-// 分钟级短周期：把时段倍数换成品种配置的宽止损 + 近 TP1；没有配置的品种沿用原倍数
+// 黄金 1m / 3m / 5m / 15m：按品种与周期配置固定止损，TP1 保持 1:1，TP2 按配置的 R 倍数；未配置的品种沿用原倍数
 export function shortTfProfile(sess, cfg) {
   if (!cfg) return sess;
-  const slMult = sess.slMult * cfg.slScale;
-  return { ...sess, slMult: slMult, tp1Mult: slMult * cfg.tp1R, tp2Mult: slMult * cfg.tp2R };
+  const slMult = cfg.slMult != null ? cfg.slMult : sess.slMult * (cfg.slScale || 1);
+  return { ...sess, slMult: slMult, tp1Mult: slMult * cfg.tp1R, tp2Mult: slMult * cfg.tp2R, fixedSl: cfg.slMult != null };
 }
 
 // 止损距离太小时成本占比过高，这类单不开
-export function costTooHigh(order, market) {
-  const cap = market && market.patternShort && market.patternShort.maxCostR;
+export function costTooHigh(order, market, tf) {
+  const sc = tf ? shortCfgFor(tf, market) : (market && market.patternShort);
+  const cap = sc && sc.maxCostR;
   if (!cap) return false;
   return tradeCostPx(order.entry, market) > cap * Math.abs(order.entry - order.origSl);
 }
@@ -566,6 +562,222 @@ function detectH1Pattern(klines, i, atrArr, mode) {
   return mode === 'safe' ? null : detectH1Breakout(klines, i);
 }
 
+// 本周期顺势判定：EMA20 / EMA50 / EMA100 多空排列且收盘站稳 EMA50 同侧（完全独立于 1 小时，不跨周期绑定）
+function ownTrendAligned(dir, close, e20v, e50v, e100v) {
+  return dir > 0
+    ? (e20v > e50v && e50v > e100v && close > e50v)
+    : (e20v < e50v && e50v < e100v && close < e50v);
+}
+
+// 非 1h 周期统一顺势形态识别（1m 不追 20 根尖刺突破，只做顺势回踩反转；其余周期经典档含 20 根顺势突破）
+function detectTrendPattern(klines, i, atrArr, mode, tf) {
+  const rev = detectSweepPattern(klines, i, atrArr, 8) || detectBarPattern(klines, i, atrArr, 'classic');
+  if (rev && H1_REV_CODES.has(rev.code)) return rev;
+  if (mode === 'classic' && tf !== '1m') return detectH1Breakout(klines, i);
+  return null;
+}
+
+// 1m 紧凑止损下只做贴近 EMA20 的顺势回踩反转，避免在远离均线的尖刺末端追单
+function nearEma20Pullback(klines, i, dir, e20v, at) {
+  const k = klines[i];
+  const p1 = klines[i - 1];
+  return dir > 0
+    ? (Math.min(k.l, p1.l) <= e20v + 0.25 * at && k.c >= e20v - 0.15 * at)
+    : (Math.max(k.h, p1.h) >= e20v - 0.25 * at && k.c <= e20v + 0.15 * at);
+}
+
+// 1m 经典档大区间支撑压力位（严格因果、无未来函数，纯由当前 1m K 线 O(n) 预计算）：
+// 汇总 60m / 120m 滚动大区间高低点、上一根已收盘 15m / 1h 高低点、150 根内 K=6 确认波段支压点
+function buildMacroSr1m(klines) {
+  const m = klines.length;
+  const roll = (L, skip) => {
+    const hi = new Float64Array(m);
+    const lo = new Float64Array(m);
+    const dqMax = [];
+    const dqMin = [];
+    let hMax = 0;
+    let hMin = 0;
+    for (let i = 0; i < m; i++) {
+      const a = i - skip;
+      if (a >= 0) {
+        const h = klines[a].h;
+        const l = klines[a].l;
+        while (dqMax.length > hMax && klines[dqMax[dqMax.length - 1]].h <= h) dqMax.pop();
+        dqMax.push(a);
+        while (dqMin.length > hMin && klines[dqMin[dqMin.length - 1]].l >= l) dqMin.pop();
+        dqMin.push(a);
+      }
+      const minI = i - L;
+      while (dqMax.length > hMax && dqMax[hMax] < minI) hMax++;
+      while (dqMin.length > hMin && dqMin[hMin] < minI) hMin++;
+      if (dqMax.length > hMax && i >= Math.min(L, 30)) {
+        hi[i] = klines[dqMax[hMax]].h;
+        lo[i] = klines[dqMin[hMin]].l;
+      }
+    }
+    return { hi: hi, lo: lo };
+  };
+  const bucket = (span) => {
+    const pHi = new Float64Array(m);
+    const pLo = new Float64Array(m);
+    let cur = -1;
+    let cH = -Infinity;
+    let cL = Infinity;
+    let lastH = 0;
+    let lastL = 0;
+    for (let i = 0; i < m; i++) {
+      const b = Math.floor(klines[i].t / span) * span;
+      if (b !== cur) {
+        if (cur >= 0) {
+          lastH = cH;
+          lastL = cL;
+        }
+        cur = b;
+        cH = klines[i].h;
+        cL = klines[i].l;
+      } else {
+        if (klines[i].h > cH) cH = klines[i].h;
+        if (klines[i].l < cL) cL = klines[i].l;
+      }
+      pHi[i] = lastH;
+      pLo[i] = lastL;
+    }
+    return { hi: pHi, lo: pLo };
+  };
+  const K = 6;
+  const pHi = new Float64Array(m);
+  const pLo = new Float64Array(m);
+  for (let i = 2 * K; i < m; i++) {
+    const p = i - K;
+    const h = klines[p].h;
+    const l = klines[p].l;
+    let isH = true;
+    let isL = true;
+    for (let j = p - K; j <= i; j++) {
+      if (j === p) continue;
+      if (klines[j].h > h || (j < p && klines[j].h === h)) isH = false;
+      if (klines[j].l < l || (j < p && klines[j].l === l)) isL = false;
+      if (!isH && !isL) break;
+    }
+    if (isH) pHi[i] = h;
+    if (isL) pLo[i] = l;
+  }
+  return {
+    r60: roll(60, 4),
+    r120: roll(120, 6),
+    b15: bucket(900),
+    b1h: bucket(3600),
+    pHi: pHi,
+    pLo: pLo,
+  };
+}
+
+// 1m 经典档信号：顺大均线（EMA50/100）在大区间支撑压力位触碰企稳或扫荡收回 + 顺势 EMA20 回踩，叠加防追极值护盾
+function detect1mClassicSr(klines, i, atrArr, closes, e20, e50, e100, boll, sr, pivs, pivHead, floor) {
+  const k = klines[i];
+  const p1 = klines[i - 1];
+  const at = Math.max(atrArr[i] || 0, floor);
+  const range = k.h - k.l;
+  if (range < at * 0.35 || range > at * 2.8) return null;
+
+  const cp = (k.c - k.l) / range;
+  const body = Math.abs(k.c - k.o);
+  const dnWick = (Math.min(k.o, k.c) - k.l) / range;
+  const upWick = (k.h - Math.max(k.o, k.c)) / range;
+  const er20 = efficiencyRatio(closes, i, 20);
+
+  const rawPat = detectSweepPattern(klines, i, atrArr, 8) || detectBarPattern(klines, i, atrArr, 'classic');
+  const pat = rawPat && H1_REV_CODES.has(rawPat.code) ? rawPat : null;
+  const patDir = pat ? pat.dir : 0;
+
+  const sups = [];
+  const ress = [];
+  if (sr.r60.lo[i] > 0) sups.push(sr.r60.lo[i]);
+  if (sr.r60.hi[i] > 0) ress.push(sr.r60.hi[i]);
+  if (sr.r120.lo[i] > 0) sups.push(sr.r120.lo[i]);
+  if (sr.r120.hi[i] > 0) ress.push(sr.r120.hi[i]);
+  if (sr.b15.lo[i] > 0) sups.push(sr.b15.lo[i]);
+  if (sr.b15.hi[i] > 0) ress.push(sr.b15.hi[i]);
+  if (sr.b1h.lo[i] > 0) sups.push(sr.b1h.lo[i]);
+  if (sr.b1h.hi[i] > 0) ress.push(sr.b1h.hi[i]);
+
+  let bs = 0;
+  let bsd = Infinity;
+  let br = 0;
+  let brd = Infinity;
+  for (let q = pivHead; q < pivs.length; q++) {
+    const pv = pivs[q];
+    if (i - pv.idx < 8) continue;
+    if (pv.p <= k.c + 0.35 * at) {
+      const d = Math.abs(k.c - pv.p);
+      if (d < bsd) { bsd = d; bs = pv.p; }
+    }
+    if (pv.p >= k.c - 0.35 * at) {
+      const d = Math.abs(pv.p - k.c);
+      if (d < brd) { brd = d; br = pv.p; }
+    }
+  }
+  if (bs > 0) sups.push(bs);
+  if (br > 0) ress.push(br);
+
+  const bullRej = (k.c > k.o && cp >= 0.65 && body >= at * 0.35) || (dnWick >= 0.45 && cp >= 0.62 && range >= at * 0.55);
+  const bearRej = (k.c < k.o && cp <= 0.35 && body >= at * 0.35) || (upWick >= 0.45 && cp <= 0.38 && range >= at * 0.55);
+  const macroUp = e50[i] > e100[i];
+  const macroDn = e50[i] < e100[i];
+
+  const matchSr = (d, levels) => {
+    const ext = d > 0 ? Math.min(k.l, p1.l) : Math.max(k.h, p1.h);
+    const sweptBar = d > 0 ? (cp >= 0.62 && dnWick >= 0.25) : (1 - cp >= 0.62 && upWick >= 0.25);
+    const rej = d > 0 ? bullRej : bearRej;
+    for (let q = 0; q < levels.length; q++) {
+      const L = levels[q];
+      const isSweep = sweptBar && (d > 0
+        ? (ext < L - 0.04 * at && k.c > L + 0.04 * at)
+        : (ext > L + 0.04 * at && k.c < L - 0.04 * at));
+      if (isSweep) {
+        return patDir === d ? pat : {
+          dir: d,
+          name: d > 0 ? '大区间支撑扫荡多' : '大区间压力扫荡空',
+          code: d > 0 ? 'sr_sweep_up' : 'sr_sweep_dn',
+          weight: 3,
+          bars: 2,
+        };
+      }
+      const isTouch = d > 0
+        ? (ext <= L + 0.30 * at && k.c >= L - 0.10 * at)
+        : (ext >= L - 0.30 * at && k.c <= L + 0.10 * at);
+      if (isTouch && (patDir === d || rej)) {
+        return patDir === d ? pat : {
+          dir: d,
+          name: d > 0 ? '大区间支撑企稳多' : '大区间压力受阻空',
+          code: d > 0 ? 'sr_bounce_up' : 'sr_bounce_dn',
+          weight: 2,
+          bars: 2,
+        };
+      }
+    }
+    return null;
+  };
+
+  let out = null;
+  if (macroUp) out = matchSr(1, sups);
+  else if (macroDn) out = matchSr(-1, ress);
+
+  if (!out && er20 >= 0.15) {
+    if (ownTrendAligned(1, k.c, e20[i], e50[i], e100[i]) && nearEma20Pullback(klines, i, 1, e20[i], at) && (patDir === 1 || bullRej)) {
+      out = patDir === 1 ? pat : { dir: 1, name: '顺势回踩多', code: 'trend_pb_up', weight: 2, bars: 2 };
+    } else if (ownTrendAligned(-1, k.c, e20[i], e50[i], e100[i]) && nearEma20Pullback(klines, i, -1, e20[i], at) && (patDir === -1 || bearRej)) {
+      out = patDir === -1 ? pat : { dir: -1, name: '顺势反抽空', code: 'trend_pb_dn', weight: 2, bars: 2 };
+    }
+  }
+
+  if (!out) return null;
+  if (isChasingExtreme(klines, i, out.dir, at, boll, { lookback: 24, maxPos: 0.78, maxZ: 1.5 })) return null;
+  return out;
+}
+
+const MODE_ER_MIN = { classic: 0.15, safe: 0.18, strict: 0.22 };
+
 // 日线、1h EMA20/50 与信号三者同向才算合格
 function h1Aligned(dir, dailyDir, e20v, e50v) {
   return dailyDir === dir && dir * (e20v - e50v) > 0;
@@ -765,7 +977,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const e9 = ema(closes, 9);
   const e20 = ema(closes, 20);
   const e50 = ema(closes, 50);
-  const rsi14 = rsiSeries(closes, 14);
+  const e100 = ema(closes, 100);
   const boll = bollCore(closes, 20);
   const rf = computeRangeFilter(closes, RF_PERIOD, RF_MULT);
   const end = Math.max(14, pbClosedEnd(klines));
@@ -778,6 +990,11 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const isShortTf = SHORT_TFS.has(tf);
   const h1Cfg = patternH1Cfg(tf);
   const h1Daily = h1Cfg ? dailyTrendDirs(klines, opts && opts.daily) : null;
+  const erMin = MODE_ER_MIN[mode] || 0.15;
+  const use1mClassicSr = tf === '1m' && mode === 'classic';
+  const macroSr = use1mClassicSr ? buildMacroSr1m(klines) : null;
+  const srPivs = [];
+  let srPivHead = 0;
 
   let active = null;
   let lastClosed = null;
@@ -786,6 +1003,11 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const history = [];
 
   for (let i = 15; i <= end; i++) {
+    if (macroSr) {
+      if (macroSr.pHi[i]) srPivs.push({ idx: i - 6, p: macroSr.pHi[i], k: 1 });
+      if (macroSr.pLo[i]) srPivs.push({ idx: i - 6, p: macroSr.pLo[i], k: -1 });
+      while (srPivHead < srPivs.length && srPivs[srPivHead].idx < i - 150) srPivHead++;
+    }
     const k = klines[i];
     const at = atrArr[i] || atrArr[i - 1] || 0;
     const effAt = Math.max(at, floor);
@@ -806,155 +1028,6 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     if (i < 20) continue;
     if (active && !active.hitTp1) continue;
     if (!active && i <= coolUntil) continue;
-
-    if (isShortTf) {
-      // 1m / 3m / 5m 分钟级极值反转与流动性扫荡内核：
-      // 1) 剔除低胜率顺势追高破位与早割反手，优先 8 根流动性扫荡收回 + 核心极值反转（5m 叠加布林 ±2σ 外轨收回）
-      // 2) 结合防追顶护盾、防逆势急瀑接飞刀与亏损冷却，三档胜率清晰递进
-      let patS = detectSweepPattern(klines, i, atrArr, 8);
-      if (!patS) patS = detectBarPattern(klines, i, atrArr, 'classic');
-      if (!patS && tf === '5m') patS = detectBbSnapPattern(klines, i, effAt, boll);
-      if (!patS) continue;
-
-      const isBb = patS.code === 'bb_snap_up' || patS.code === 'bb_snap_dn';
-      const isSweep = patS.code === 'sweep_up' || patS.code === 'sweep_dn';
-      const isPin = patS.code === 'hammer' || patS.code === 'shooting_star';
-      const isEngulf = patS.code === 'bull_engulf' || patS.code === 'bear_engulf';
-      if (!isBb && (isStrict ? !STRICT_SHORT_CODES.has(patS.code) : !CORE_SHORT_CODES.has(patS.code))) continue;
-
-      const m0 = candleMetrics(k);
-      const dir = patS.dir;
-      const rangeAtr = m0.range / effAt;
-      const bodyAtr = m0.body / effAt;
-      const cp = dir > 0 ? m0.closePos : (1 - m0.closePos);
-      const oppWickRatio = m0.range > 0 ? (dir > 0 ? m0.upWick / m0.range : m0.dnWick / m0.range) : 0;
-      const z = boll.sd[i] > 0 ? (dir * (k.c - boll.mid[i]) / boll.sd[i]) : 0;
-      const zExt = boll.sd[i] > 0
-        ? (dir > 0 ? -(k.l - boll.mid[i]) / boll.sd[i] : (k.h - boll.mid[i]) / boll.sd[i])
-        : 0;
-      const distE20 = dir * (k.c - e20[i]) / effAt;
-      const distE50 = dir * (k.c - e50[i]) / effAt;
-      const r = rsi14[i] != null ? rsi14[i] : 50;
-      const rDir = dir > 0 ? r : (100 - r);
-      const er = efficiencyRatio(closes, i, 14);
-      const prev3Drop = -dir * (klines[i - 1].c - klines[Math.max(0, i - 4)].c) / effAt;
-      const e50Slope = dir * (e50[i] - e50[Math.max(0, i - 5)]) / effAt;
-      const againstStrongE50 = e50Slope < -0.25 && distE50 < -0.5;
-
-      let hi8 = -Infinity;
-      let lo8 = Infinity;
-      for (let j = Math.max(0, i - 8); j < i - 1; j++) {
-        if (klines[j].h > hi8) hi8 = klines[j].h;
-        if (klines[j].l < lo8) lo8 = klines[j].l;
-      }
-      const touched8 = isSweep || isPin || isBb || (dir > 0
-        ? Math.min(k.l, klines[i - 1].l) <= lo8 + effAt * 0.15
-        : Math.max(k.h, klines[i - 1].h) >= hi8 - effAt * 0.15);
-
-      const chasingS = useWall && (
-        isChasingExtreme(klines, i, dir, effAt, boll, { lookback: 24, maxPos: 0.65, maxZ: 0.85 }) ||
-        distE20 > 0.90 || rDir > 58
-      );
-
-      const withE50 = dir > 0
-        ? (e20[i] > e50[i] && k.c > e50[i])
-        : (e20[i] < e50[i] && k.c < e50[i]);
-      const e20SlopeOk = dir > 0
-        ? (e20[i] >= e20[Math.max(0, i - 3)])
-        : (e20[i] <= e20[Math.max(0, i - 3)]);
-
-      let qualifiedS = false;
-      if (is3m) {
-        if (mode === 'classic') {
-          const noKnife = !againstStrongE50 || z <= -1.25;
-          qualifiedS = noKnife && rangeAtr <= 1.85 && z <= 0.05 && rDir <= 53 &&
-            (isSweep || (touched8 && prev3Drop >= 0.35));
-        } else if (mode === 'safe') {
-          const noKnife = !againstStrongE50 || z <= -1.35;
-          qualifiedS = !chasingS && noKnife && rangeAtr <= 1.85 && z <= -0.50 && rDir <= 46 && zExt >= 1.8 &&
-            ((isSweep && prev3Drop >= 0.22) || (touched8 && prev3Drop >= 0.45));
-        } else {
-          qualifiedS = !chasingS && er >= STRICT_3M_ER_MIN && rangeAtr <= 1.85 && z <= -1.05 && rDir <= 44 &&
-            ((isSweep && prev3Drop >= 0.25) || (touched8 && prev3Drop >= 0.50));
-        }
-      } else if (tf === '1m') {
-        const trendContEngulf = isEngulf && withE50 && e20SlopeOk && rfD === dir &&
-          cp >= 0.72 && oppWickRatio <= 0.15 && bodyAtr >= 1.15 && rangeAtr <= 2.60 && er >= 0.45;
-        if (mode === 'classic') {
-          const rev1m = rangeAtr <= 1.85 && z <= 0.0 && rDir <= 52 &&
-            (isSweep || (touched8 && prev3Drop >= 0.35));
-          qualifiedS = rev1m || trendContEngulf;
-        } else if (mode === 'safe') {
-          qualifiedS = !chasingS && e50Slope >= -0.15 && rangeAtr <= 1.85 && z <= -0.35 && rDir <= 50 &&
-            ((isSweep && prev3Drop >= 0.20) || (touched8 && prev3Drop >= 0.35));
-        } else {
-          qualifiedS = !chasingS && er >= 0.16 && e50Slope >= -0.15 && rangeAtr <= 1.85 &&
-            z <= -0.75 && rDir <= 46 && ((isSweep && prev3Drop >= 0.25) || (touched8 && prev3Drop >= 0.45));
-        }
-      } else {
-        // 5m：布林 ±2σ 外轨收回 + 极值扫荡反转 + 顺势 EMA20 回踩强吞没
-        const dippedE20 = dir > 0
-          ? (Math.min(k.l, klines[i - 1].l) <= e20[i] + effAt * 0.20 && k.c > e20[i])
-          : (Math.max(k.h, klines[i - 1].h) >= e20[i] - effAt * 0.20 && k.c < e20[i]);
-        const trendPbEngulf = isEngulf && withE50 && e20SlopeOk && dippedE20 &&
-          rfD === dir && cp >= 0.62 && oppWickRatio <= 0.25 && distE20 <= 1.6 && rDir <= 68 && er >= 0.16 && rangeAtr <= 1.85;
-
-        if (mode === 'classic') {
-          const rev5 = rangeAtr <= 1.90 && z <= 0.0 && rDir <= 52 &&
-            (isBb || isSweep || (touched8 && prev3Drop >= 0.35));
-          qualifiedS = rev5 || trendPbEngulf;
-        } else if (mode === 'safe') {
-          const bbOk = isBb && rDir <= 50;
-          const revOk = rangeAtr <= 1.85 && z <= -0.50 && rDir <= 48 &&
-            ((isSweep && prev3Drop >= 0.25) || (touched8 && prev3Drop >= 0.45 && zExt >= 1.6));
-          qualifiedS = (!chasingS && (bbOk || revOk)) || (trendPbEngulf && !chasingS);
-        } else {
-          const bbStrict = !chasingS && er >= 0.14 && isBb && rDir <= 48 && prev3Drop >= 0.35;
-          const revStrict = !chasingS && er >= 0.16 && rangeAtr <= 1.85 && z <= -0.60 && rDir <= 48 &&
-            ((isSweep && prev3Drop >= 0.30) || (touched8 && prev3Drop >= 0.45 && zExt >= 1.8));
-          qualifiedS = bbStrict || revStrict || trendPbEngulf;
-        }
-      }
-
-      if (!qualifiedS) continue;
-
-      const sessS = sessionProfileForTs(k.t * 1000, tf);
-      const orderS = buildOrder(klines, i, dir, patS, at, sessS, is3m);
-      if (costTooHigh(orderS, mkt())) continue;
-      if (!active) {
-        active = orderS;
-        marks.push({
-          i: i,
-          t: k.t,
-          dir: dir,
-          entry: active.entry,
-          sl: active.origSl,
-          tp1: active.tp1,
-          tp2: active.tp2,
-          pattern: patS,
-          session: sessS,
-        });
-      } else if (active.hitTp1 && active.dir !== dir) {
-        active.status = 'flip';
-        active.exitI = i;
-        active.exitPx = k.c;
-        lastClosed = active;
-        history.push(active);
-        active = orderS;
-        marks.push({
-          i: i,
-          t: k.t,
-          dir: dir,
-          entry: active.entry,
-          sl: active.origSl,
-          tp1: active.tp1,
-          tp2: active.tp2,
-          pattern: patS,
-          session: sessS,
-        });
-      }
-      continue;
-    }
 
     if (h1Cfg) {
       // 前 50 根 EMA50 未稳定，不出信号
@@ -986,85 +1059,57 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
       continue;
     }
 
-    // 15m 及以上大周期：顺势 EMA20/EMA50 回踩均线强实体确认（避免大单边逆势摸顶抄底），严禁未达 TP1 提前割肉
-    const m0 = candleMetrics(k);
-    const rangeAtr = m0.range / effAt;
-    if (rangeAtr < 0.40 || rangeAtr > 2.2) continue;
-    const erHt = efficiencyRatio(closes, i, 14);
-    let patHt = null;
-    for (let dIdx = 0; dIdx < 2; dIdx++) {
-      const dir = dIdx === 0 ? 1 : -1;
-      const withE50Slope = dir > 0
-        ? (e20[i] > e50[i] && e50[i] >= e50[Math.max(0, i - 5)] && e20[i] >= e20[Math.max(0, i - 3)])
-        : (e20[i] < e50[i] && e50[i] <= e50[Math.max(0, i - 5)] && e20[i] <= e20[Math.max(0, i - 3)]);
-      if (!withE50Slope) continue;
-      const dipped = dir > 0
-        ? (Math.min(k.l, klines[i - 1].l) <= Math.max(e9[i], e20[i]) + effAt * 0.25 && k.c > e9[i])
-        : (Math.max(k.h, klines[i - 1].h) >= Math.min(e9[i], e20[i]) - effAt * 0.25 && k.c < e9[i]);
-      const cp = dir > 0 ? m0.closePos : (1 - m0.closePos);
-      const candleOk = (dir > 0 ? m0.bull : m0.bear) && cp >= 0.60 && m0.body >= effAt * 0.35;
-      if (!dipped || !candleOk) continue;
-
-      const z = boll.sd[i] > 0 ? (dir * (k.c - boll.mid[i]) / boll.sd[i]) : 0;
-      const pos24 = rangePosInDir(klines, i, dir, effAt, 24);
-      const chasingHt = useWall && isChasingExtreme(klines, i, dir, effAt, boll, { lookback: 24, maxPos: 0.78, maxZ: 1.4 });
-      const onE20 = dir > 0 ? k.c > e20[i] : k.c < e20[i];
-
-      let okHt = false;
-      if (mode === 'classic') {
-        okHt = z <= 1.5 && pos24 <= 0.85;
-      } else if (mode === 'safe') {
-        okHt = !chasingHt && z <= 1.2 && pos24 <= 0.75;
-      } else {
-        okHt = !chasingHt && (rfD === dir || onE20) && erHt >= 0.14 && cp >= 0.62;
-      }
-      if (!okHt) continue;
-
-      const rawPat = detectSweepPattern(klines, i, atrArr, 8) || detectBarPattern(klines, i, atrArr, 'classic');
-      patHt = (rawPat && rawPat.dir === dir)
-        ? rawPat
-        : {
-          dir: dir,
-          name: dir > 0 ? '顺势回踩多' : '顺势反抽空',
-          code: dir > 0 ? 'trend_pb_up' : 'trend_pb_dn',
-          weight: 2,
-          bars: 2,
-        };
-      break;
+    // 非 1h 周期统一顺势形态内核（TP1:SL = 1:1，完全基于本周期均线与大区间支压，不与 1 小时绑定）：
+    // 1) 1m 经典档：结合 60m/120m 区间高低点、15m/1h 前高低点与 K=6 确认波段支撑压力位 + 顺势 EMA20 回踩，提升 180 根内信号覆盖
+    // 2) 其余周期与档位：本周期 EMA20/50/100 同向排列 + ER(20) 过滤横盘锯齿
+    // 3) 放宽止损降低点差占比与噪声洗损，未达 TP1 严禁提前割肉反手
+    let patT = null;
+    if (use1mClassicSr) {
+      patT = detect1mClassicSr(klines, i, atrArr, closes, e20, e50, e100, boll, macroSr, srPivs, srPivHead, floor);
+    } else {
+      const er20 = efficiencyRatio(closes, i, 20);
+      if (er20 < erMin) continue;
+      patT = detectTrendPattern(klines, i, atrArr, mode, tf);
+      if (!patT || !ownTrendAligned(patT.dir, k.c, e20[i], e50[i], e100[i])) continue;
+      if (tf === '1m' && !nearEma20Pullback(klines, i, patT.dir, e20[i], effAt)) continue;
+      if (mode === 'safe' && isChasingExtreme(klines, i, patT.dir, effAt, boll, { lookback: 24, maxPos: 0.78, maxZ: 1.5 })) continue;
     }
+    if (!patT) continue;
+    if (active && active.dir === patT.dir) continue;
 
-    if (!patHt) continue;
-    const sessHt = sessionProfileForTs(k.t * 1000, tf);
+    const sessT = sessionProfileForTs(k.t * 1000, tf);
+    const orderT = buildOrder(klines, i, patT.dir, patT, at, sessT, is3m && !shortCfgFor(tf, mkt()));
+    if (shortCfgFor(tf, mkt()) && costTooHigh(orderT, mkt(), tf)) continue;
     if (!active) {
-      active = buildOrder(klines, i, patHt.dir, patHt, at, sessHt, false);
+      active = orderT;
       marks.push({
         i: i,
         t: k.t,
-        dir: patHt.dir,
+        dir: patT.dir,
         entry: active.entry,
         sl: active.origSl,
         tp1: active.tp1,
         tp2: active.tp2,
-        pattern: patHt,
-        session: sessHt,
+        pattern: patT,
+        session: sessT,
       });
-    } else if (active.hitTp1 && active.dir !== patHt.dir) {
+    } else if (active.hitTp1 && active.dir !== patT.dir) {
       active.status = 'flip';
       active.exitI = i;
       active.exitPx = k.c;
       lastClosed = active;
       history.push(active);
-      active = buildOrder(klines, i, patHt.dir, patHt, at, sessHt, false);
+      active = orderT;
       marks.push({
         i: i,
         t: k.t,
-        dir: patHt.dir,
+        dir: patT.dir,
         entry: active.entry,
         sl: active.origSl,
         tp1: active.tp1,
         tp2: active.tp2,
-        pattern: patHt,
-        session: sessHt,
+        pattern: patT,
+        session: sessT,
       });
     }
   }
@@ -1074,28 +1119,34 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   if (hasForming) {
     const fAt = Math.max(atrArr[n - 1] || atrArr[end] || 0, floor);
     const h1Pat = h1Cfg && h1Daily ? detectH1Pattern(klines, n - 1, atrArr, mode) : null;
-    const fPat = h1Cfg ? (h1Pat && h1Aligned(h1Pat.dir, h1Daily[end], e20[end], e50[end]) ? h1Pat : null) : isShortTf
-      ? (detectSweepPattern(klines, n - 1, atrArr, 8) ||
-        detectBarPattern(klines, n - 1, atrArr, 'classic') ||
-        (tf === '5m' ? detectBbSnapPattern(klines, n - 1, fAt, boll) : null))
-      : (detectBarPattern(klines, n - 1, atrArr, mode) || detectLowLatencyPattern(klines, n - 1, atrArr, e9, e20));
-    const skipForming = fPat && !h1Cfg && (isShortTf
-      ? (isStrict ? !STRICT_SHORT_CODES.has(fPat.code) : !CORE_SHORT_CODES.has(fPat.code))
-      : (fPat.code === 'inside_up' || fPat.code === 'inside_dn' ||
-        (isStrict && (fPat.code === 'pb_reject_up' || fPat.code === 'pb_reject_dn'))));
-    if (fPat && !skipForming && (!active || active.dir !== fPat.dir)) {
+    let fPat = null;
+    if (h1Cfg) {
+      fPat = h1Pat && h1Aligned(h1Pat.dir, h1Daily[end], e20[end], e50[end]) ? h1Pat : null;
+    } else if (use1mClassicSr) {
+      if (macroSr.pHi[n - 1]) srPivs.push({ idx: n - 1 - 6, p: macroSr.pHi[n - 1], k: 1 });
+      if (macroSr.pLo[n - 1]) srPivs.push({ idx: n - 1 - 6, p: macroSr.pLo[n - 1], k: -1 });
+      while (srPivHead < srPivs.length && srPivs[srPivHead].idx < n - 1 - 150) srPivHead++;
+      fPat = detect1mClassicSr(klines, n - 1, atrArr, closes, e20, e50, e100, boll, macroSr, srPivs, srPivHead, floor);
+    } else {
+      const fRaw = detectTrendPattern(klines, n - 1, atrArr, mode, tf);
+      const fEr = efficiencyRatio(closes, n - 1, 20);
+      const fTrendOk = fRaw && fEr >= erMin && ownTrendAligned(fRaw.dir, klines[n - 1].c, e20[n - 1], e50[n - 1], e100[n - 1]) &&
+        (tf !== '1m' || nearEma20Pullback(klines, n - 1, fRaw.dir, e20[n - 1], fAt)) &&
+        !(mode === 'safe' && isChasingExtreme(klines, n - 1, fRaw.dir, fAt, boll, { lookback: 24, maxPos: 0.78, maxZ: 1.5 }));
+      fPat = fTrendOk ? fRaw : null;
+    }
+    if (fPat && (!active || active.dir !== fPat.dir)) {
       forming = fPat;
     }
   }
 
   // 趋势方向判定（结合 RF 与 EMA20/EMA50）
   const rfDirNow = rf.dir[end] || 0;
-  const erNow = efficiencyRatio(closes, end, 14);
+  const erNow = efficiencyRatio(closes, end, 20);
   const emaDir = e20[end] > e50[end] ? 1 : (e20[end] < e50[end] ? -1 : 0);
   const cEnd = klines[end].c;
   const fEnd = rf.filt[end];
-  const chopMin = is3m || tf === '1m' ? STRICT_3M_ER_MIN : 0.14;
-  const chopFiltered = isStrict && erNow < chopMin;
+  const chopFiltered = !h1Cfg && erNow < erMin;
 
   let trendDir = 0;
   if (rfDirNow > 0 && (emaDir >= 0 || cEnd >= fEnd)) trendDir = 1;

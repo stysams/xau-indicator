@@ -21,11 +21,14 @@ export const MARKETS = {
     digits: 2, tick: 0.01, atrFloor: 0.4, hasSession: true, ws10s: false,
     // 形态开单统计的往返成本：点差加滑点估算 0.25 美元（2026-12 实测买卖价差约 0.12）
     patternCost: { px: 0.25 },
-    // 1m / 3m / 5m 形态开单的止损止盈：止损在时段倍数上再放宽 slScale 倍，TP1 / TP2 以止损距离 R 计；
-    // 往返成本超过 maxCostR 的单不开。依据见 docs/releases/release-notes.md 2026-12-22
-    patternShort: { slScale: 1.5, tp1R: 0.5, tp2R: 2.3, maxCostR: 0.07 },
-    // 1h 形态开单：只顺日线趋势，止损为 ATR 的固定倍数（反转类 revSl、突破类 brkSl），TP1 / TP2 以 R 计
-    patternH1: { revSl: 1.5, brkSl: 2.5, tp1R: 0.5, tp2R: 2.3 },
+    // 1m / 3m / 5m / 15m 形态开单：TP1 与止损严格 1:1；1m 采用紧凑 2 ATR 止损 / 2R TP2（避免区间过大拉扁主图），
+    // 3m / 5m / 15m 采用 4 ATR 宽止损 / 2.3R TP2；往返成本超过 maxCostR 的单不开。
+    patternShort: {
+      slMult: 4.0, tp1R: 1.0, tp2R: 2.3, maxCostR: 0.05, tfs: ['1m', '3m', '5m', '15m'],
+      byTf: { '1m': { slMult: 2.0, tp1R: 1.0, tp2R: 2.0, maxCostR: 0.08 } },
+    },
+    // 1h 形态开单：只顺日线趋势，止损为 ATR 的固定倍数（反转类 revSl、突破类 brkSl），TP1 与止损 1:1，TP2 2.3R
+    patternH1: { revSl: 2.5, brkSl: 2.8, tp1R: 1.0, tp2R: 2.3 },
     roundMerge: 1, roundStand: { '1h': 10, '4h': 10, '1d': 10, default: 5 },
     // 地板按安静市 ATR 量级设定，避免常态下 tpAtr/slAtr 滑杆被恒定钳死
     fast: { tpAtr: 1.2, slAtr: 0.95, tpMin: 0.55, slMin: 0.4, tpMax: 3.2, slMax: 2.6 },
