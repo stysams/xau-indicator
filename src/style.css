@@ -2141,6 +2141,13 @@ body.is-float-drag, body.is-float-drag * {
   outline-offset: 1px;
 }
 .pat-btn[hidden] { display: none; }
+.pat-btn[aria-pressed="true"] {
+  background: var(--pat-fill, var(--accent));
+  border-color: var(--pat-fill, var(--accent));
+  color: var(--on-accent);
+}
+.pat-cost { white-space: pre-line; line-height: 1.35; }
+.pat-cost.is-warn { color: var(--pat-warn); }
 .pat-btn.is-busy {
   border-color: var(--pat-accent);
   color: var(--pat-accent);
@@ -2302,6 +2309,26 @@ body.is-float-drag, body.is-float-drag * {
 }
 .pat-now-btn:hover { background: color-mix(in srgb, var(--accent) 86%, var(--ink-1)); }
 .pat-now-btn:active { transform: translateY(1px); }
+.pat-now-btn.pat-toggle[aria-pressed="false"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--pat-ink);
+}
+.pat-now-btn.pat-toggle[aria-pressed="false"]:hover { background: color-mix(in srgb, var(--pat-fill, var(--accent)) 45%, transparent); }
+/* 开关前后行高不变，按钮不会从鼠标下跑开 */
+.pat-val.pat-levels {
+  min-height: 64px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: help;
+}
+.pat-levels span { white-space: nowrap; }
+.pat-levels .up { color: var(--pat-up); }
+.pat-levels .dn { color: var(--pat-dn); }
+.pat-levels small { font-size: 11px; color: var(--pat-muted); }
 /* 预留出结果的高度：面板默认贴底，行高一变整块上移，按钮会从鼠标下跑开 */
 .pat-val.pat-now {
   min-height: 86px;

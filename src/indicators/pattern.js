@@ -168,6 +168,14 @@ export function costTooHigh(order, market, tf) {
   return tradeCostPx(order.entry, market) > cap * Math.abs(order.entry - order.origSl);
 }
 
+// 成本限制的当前状态：止损固定为 slMult 倍 ATR 时，ATR 低于 needAtr 的单都会被挡。没有成本限制的品种与周期返回 null
+function costLimitState(tf, market, price, atrNow, slMult, free) {
+  const sc = shortCfgFor(tf, market);
+  if (!sc || !sc.maxCostR || !(slMult > 0)) return null;
+  const needAtr = tradeCostPx(price, market) / (sc.maxCostR * slMult);
+  return { free: free, atr: atrNow, needAtr: needAtr, low: atrNow < needAtr };
+}
+
 export function formatSessionMults(sess) {
   const s = sess || SESSION_PROFILES.asia;
   const f = (v) => String(Math.round(v * 100) / 100);
@@ -809,6 +817,8 @@ function emptyPlan(nowMs, mode, why) {
     pnlPct: null,
     pnlPts: null,
     lastPx: null,
+    cost: null,
+    overCost: 0,
     label: '形态开单 · 样本不足',
     why: why || '至少需要 24 根 K 线计算形态与波动区间。',
   };
@@ -965,6 +975,7 @@ function computeXaudzPlan(klines, ticker, now) {
 }
 
 // opts.daily：1h 周期用的日线；不传时由足够长的 1h K 线合成（离线回测）
+// opts.costFree：放开成本限制，成本占比过高的单也开，并标 overCost。只由页面开关传入，离线回测始终按限制计算
 export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
@@ -999,6 +1010,8 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   let active = null;
   let lastClosed = null;
   let coolUntil = -1;
+  const costFree = !!(opts && opts.costFree);
+  let overCost = 0;
   const marks = [];
   const history = [];
 
@@ -1079,7 +1092,9 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
 
     const sessT = sessionProfileForTs(k.t * 1000, tf);
     const orderT = buildOrder(klines, i, patT.dir, patT, at, sessT, is3m && !shortCfgFor(tf, mkt()));
-    if (shortCfgFor(tf, mkt()) && costTooHigh(orderT, mkt(), tf)) continue;
+    orderT.overCost = costTooHigh(orderT, mkt(), tf);
+    if (orderT.overCost && !costFree) continue;
+    if (orderT.overCost) overCost++;
     if (!active) {
       active = orderT;
       marks.push({
@@ -1092,6 +1107,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
         tp2: active.tp2,
         pattern: patT,
         session: sessT,
+        overCost: active.overCost,
       });
     } else if (active.hitTp1 && active.dir !== patT.dir) {
       active.status = 'flip';
@@ -1110,6 +1126,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
         tp2: active.tp2,
         pattern: patT,
         session: sessT,
+        overCost: active.overCost,
       });
     }
   }
@@ -1256,6 +1273,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     totalClosed,
     wins,
     usedSess.id,
+    overCost,
   ].join('|');
 
   return {
@@ -1277,6 +1295,8 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     er: erNow,
     chopFiltered: chopFiltered,
     h1Ready: h1Cfg ? !!h1Daily : null,
+    cost: costLimitState(tf, mkt(), cEnd, atEnd, liveSess.slMult, costFree),
+    overCost: overCost,
     marks: marks.slice(-12),
     history: history,
     stats: stats,
@@ -1354,11 +1374,13 @@ export function getPatternPlan(klines, ticker) {
     state.mkt,
     mode === 'xaudz' ? xaudzClosedEnd(klines, now) : '',
     dLast ? daily.length + '@' + dLast.t : '',
+    state.patternCostFree ? 'free' : '',
   ].join(':');
   if (state._patternKey === key && state._pattern) return state._pattern;
-  const pack = computePatternPlan(klines, ticker, now, mode, { daily: daily });
-  // 浮窗、主图、悬停与信号线统一读这个标记；计算与离线回测不受影响
-  pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode);
+  const pack = computePatternPlan(klines, ticker, now, mode, { daily: daily, costFree: !!state.patternCostFree });
+  // 浮窗、主图、悬停与信号线统一读这个标记；计算与离线回测不受影响。
+  // 回测结论只对有成本限制的规则成立，窗口里出现超限的单时一律按仅观察
+  pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode) || pack.overCost > 0;
   state._patternKey = key;
   state._pattern = pack;
   return pack;

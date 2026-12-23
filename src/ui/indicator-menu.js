@@ -246,6 +246,8 @@ export function loadInd() {
     if (typeof raw.fibMode === 'string') state.fibMode = normalizeFibMode(raw.fibMode);
     if (typeof raw.fibExt === 'boolean') state.fibExt = raw.fibExt;
     if (typeof raw.patternMode === 'string') state.patternMode = normalizePatternMode(raw.patternMode);
+    if (typeof raw.patternCostFree === 'boolean') state.patternCostFree = raw.patternCostFree;
+    if (typeof raw.patternLevelsOn === 'boolean') state.patternLevelsOn = raw.patternLevelsOn;
     if (typeof raw.fastBeep === 'boolean') state.fastBeep = raw.fastBeep;
     state.bollStyle = readBollStyle(raw.bollStyle);
   } catch (e) { /* 沿用默认 */ }
@@ -264,6 +266,8 @@ export function saveInd() {
       stackDraw: Object.assign({}, state.stackDraw),
       fibMode: normalizeFibMode(state.fibMode), fibExt: !!state.fibExt,
       patternMode: normalizePatternMode(state.patternMode),
+      patternCostFree: !!state.patternCostFree,
+      patternLevelsOn: !!state.patternLevelsOn,
       srMode: state.srMode,
       patSrSource: normalizePatSrSource(state.patSrSource),
       patSrSide: normalizePatSrSide(state.patSrSide),

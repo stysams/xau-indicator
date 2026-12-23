@@ -732,6 +732,18 @@ SHORT_CFG.byTf['1m'].maxCostR = 0;
   assert(off.some((o) => costR(o) > MAX_COST_R), '对照组应含成本超限的单');
   assert(on.length > 20, '打开过滤后仍应有成交：' + on.length);
   assert(on.every((o) => costR(o) <= MAX_COST_R + 1e-9), '打开过滤后不应再有成本超限的单');
+
+  // 放开限制：与没有限制时逐单一致，超限的单带标记，未超限的不带
+  const key = (o) => [o.i, o.dir, o.status, o.exitI].join('|');
+  const free = computePatternPlan(bars, null, now, 'classic', { costFree: true });
+  assert(free.history.map(key).join() === off.map(key).join(), '放开后应与没有成本限制时逐单一致');
+  assert(free.history.every((o) => !!o.overCost === costR(o) > MAX_COST_R), '只有成本超限的单带 overCost');
+  assert(free.overCost === free.history.concat(free.active || []).filter((o) => o.overCost).length, '超限笔数应与订单一致');
+  assert(free.history.every((o) => Math.abs(Math.abs(o.tp1 - o.entry) - Math.abs(o.entry - o.origSl)) < 1e-6), '放开后仍保持 TP1:SL = 1:1');
+  const kept = computePatternPlan(bars, null, now, 'classic');
+  assert(kept.overCost === 0 && kept.history.every((o) => !o.overCost), '默认不放开，不含超限的单');
+  approx(kept.cost.needAtr, MARKETS.xau.patternCost.px / (MAX_COST_R * SHORT_CFG.slMult), { tol: 1e-9, label: '开单所需 ATR' });
+  assert(kept.cost.low === kept.cost.atr < kept.cost.needAtr && kept.cost.free === false && free.cost.free === true, '成本限制状态');
 }
 
 // 17. 1m 经典档结合大区间支撑压力位：180 根内信号明显多于纯回踩档，且严格保持 TP1:SL = 1:1

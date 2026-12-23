@@ -10,6 +10,7 @@ import { getHs, hsNeckAt } from '../indicators/hs.js';
 import { getPatSr } from '../indicators/pattern-sr.js';
 import { patternWording } from '../indicators/pattern-status.js';
 import { getPatternPlan } from '../indicators/pattern.js';
+import { getPatternLevels } from '../indicators/pattern-level.js';
 import { getPoc } from '../indicators/poc.js';
 import { getPb } from '../indicators/pb.js';
 import { getSmc } from '../indicators/smc.js';
@@ -21,7 +22,7 @@ import { $, H, PAD, W, state } from '../state.js';
 import { simOpenOrders } from '../trade/sim.js';
 import { bollDash, bollSt, syncManualSrUi } from '../ui/indicator-menu.js';
 import { drawOscPanes, findPane, oscLayout, paneY } from './osc.js';
-import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawPatSr, drawPatternPlan, drawPbSetup, drawPoc, drawTrapSetup } from './overlays.js';
+import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawPatSr, drawPatternLevels, drawPatternPlan, drawPbSetup, drawPoc, drawTrapSetup } from './overlays.js';
 import { renderPocStatus } from './panels.js';
 import { drawSignalRail } from './signal-rail.js';
 import { bollAreaD, lineD, lineSegD, svgEl } from './svg.js';
@@ -76,6 +77,7 @@ export function drawChart(klines, ticker, hover) {
   const poc = state.ind.poc ? getPoc(klines, view) : null;
   const div3 = state.ind.div3 ? getDiv3(klines) : null;
   const pattern = state.ind.pattern ? getPatternPlan(klines, ticker) : null;
+  const patLevels = state.ind.pattern && state.patternLevelsOn ? getPatternLevels(klines) : null;
   let lo = Infinity, hi = -Infinity;
   vis.forEach((k) => { lo = Math.min(lo, k.l); hi = Math.max(hi, k.h); });
   const candleLo = lo, candleHi = hi;
@@ -167,6 +169,14 @@ export function drawChart(klines, ticker, hover) {
       lo = Math.min(lo, patSr.nearTest.zoneLo != null ? patSr.nearTest.zoneLo : patSr.nearTest.price);
       hi = Math.max(hi, patSr.nearTest.zoneHi != null ? patSr.nearTest.zoneHi : patSr.nearTest.price);
     }
+  }
+  if (patLevels && patLevels.ok) {
+    // 只把最近的支撑、压力纳入价格轴，且不超过可见区间的两成，避免压扁 K 线
+    const cap = Math.max(patLevels.unit * 2, ((hi - lo) || 1) * 0.2);
+    const top = patLevels.res[0];
+    const bot = patLevels.sup[0];
+    if (top && top.hi - hi <= cap) hi = Math.max(hi, top.hi);
+    if (bot && lo - bot.lo <= cap) lo = Math.min(lo, bot.lo);
   }
   function pbExpand(pack) {
     if (!pack || pack.status === 'none') return;
@@ -1085,8 +1095,12 @@ export function drawChart(klines, ticker, hover) {
   if (patSr && patSr.ok) {
     drawPatSr(svg, patSr, xi, y, W - PAD.r, PAD.t, plotBottom, lastPx);
   }
+  let planLayout = null;
   if (pattern && pattern.ok) {
-    drawPatternPlan(svg, pattern, vis, view, x, vx, y, W - PAD.r, PAD.t, plotBottom);
+    planLayout = drawPatternPlan(svg, pattern, vis, view, x, vx, y, W - PAD.r, PAD.t, plotBottom);
+  }
+  if (patLevels && patLevels.ok) {
+    drawPatternLevels(svg, patLevels, xi, y, W - PAD.r, PAD.t, plotBottom, planLayout);
   }
 
   if (state.ind.macd) {
@@ -1122,6 +1136,7 @@ export function drawChart(klines, ticker, hover) {
     div3Sig: div3 ? div3.sig : '',
     patSrSig: patSr ? patSr.sig : '',
     patternSig: pattern ? pattern.sig : '',
+    patLevelsSig: patLevels ? patLevels.sig : '',
     stackSig: stackSig,
     manualSrSig: manualSrSignature(klines, ticker),
     aiSig: aiOverlaySignature(),
@@ -1222,6 +1237,7 @@ export function patchLastCandle(klines) {
   if (state.ind.pattern) {
     const patLive = getPatternPlan(klines, state.ticker);
     if ((patLive ? patLive.sig : '') !== s.patternSig) return false;
+    if ((state.patternLevelsOn ? getPatternLevels(klines).sig : '') !== s.patLevelsSig) return false;
   }
   if (state.ind.st) {
     stLive = getSuperTrend(klines);
@@ -1596,7 +1612,7 @@ export function showTip(e, klines) {
     if (hit) {
       extra += '<br>' + (pack.observeOnly ? '形态仅观察 ' : '形态开单 ') +
         patternWording(hit.dir > 0 ? '做多' : '做空', pack.observeOnly) + ' · ' + hit.pattern.name +
-        (pack.observeOnly ? '（参考 ' : '（开 ') + px(hit.entry) + ' / 损 ' + px(hit.sl) + ' / TP1 ' + px(hit.tp1) + ' / TP2 ' + px(hit.tp2) + '）';
+        (pack.observeOnly ? '（参考 ' : '（开 ') + px(hit.entry) + ' / 损 ' + px(hit.sl) + ' / TP1 ' + px(hit.tp1) + ' / TP2 ' + px(hit.tp2) + '）' + (hit.overCost ? ' · 成本超限' : '');
     } else if (pack && pack.ok) {
       extra += '<br>' + (pack.observeOnly ? '形态仅观察 ' : '形态开单 ') + patternWording(pack.label, pack.observeOnly);
     }

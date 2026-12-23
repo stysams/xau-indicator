@@ -1,6 +1,7 @@
 import { px } from '../core/format.js';
 import { guideHeader, guideLine } from '../indicators/div3.js';
 import { fibNear, fibRatioText } from '../indicators/fib.js';
+import { levelLabel, levelTitle } from '../indicators/pattern-level.js';
 import { patSrTitle } from '../indicators/pattern-sr.js';
 import { patternWording } from '../indicators/pattern-status.js';
 import { PAD } from '../state.js';
@@ -1286,7 +1287,7 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
       patternWording(isLong ? '做多信号' : '做空信号', pack.observeOnly) + ' · ' + mk.pattern.name +
       (pack.observeOnly ? '\n参考: ' : '\n开仓: ') + px(mk.entry) + '  止损: ' + px(mk.sl) +
       '\nTP1: ' + px(mk.tp1) + '  TP2: ' + px(mk.tp2) +
-      '\n时段: ' + (mk.session ? mk.session.name : '');
+      '\n时段: ' + (mk.session ? mk.session.name : '') + (mk.overCost ? '\n成本超限：放开限制后才显示' : '');
     gMk.appendChild(title);
 
     // 若为避开邻近长影线而外移了气泡，用细虚线连接到触发 K 线极值点
@@ -1332,6 +1333,99 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
     gMk.appendChild(lab);
     svg.appendChild(gMk);
   });
+  return layout;
+}
+
+// 「支压点位」标签排布：始终按价格从高到低排列，太近时上下撑开；与订单文字相撞时左移。
+// 超出价格轴的只留上下各最近两档，标箭头并贴边
+export function layoutPatternLevels(pack, y, xRight, plotTop, plotBottom, taken) {
+  const size = 11;
+  const half = 7;
+  const gap = half * 2;
+  const top = plotTop + half + 1;
+  const bot = plotBottom - half - 1;
+  const all = pack.res.concat(pack.sup);
+  const inside = (z) => y(z.lo) >= plotTop && y(z.hi) <= plotBottom;
+  const isAbove = (z) => y(z.price) < (plotTop + plotBottom) / 2;
+  const off = all.filter((z) => !inside(z)).sort((a, b) => a.dist - b.dist);
+  const rows = all.filter(inside).map((z) => ({ z: z, off: false, text: levelLabel(z) }))
+    .concat(off.filter(isAbove).slice(0, 2).map((z) => ({ z: z, off: true, text: '↑ ' + levelLabel(z) })))
+    .concat(off.filter((z) => !isAbove(z)).slice(0, 2).map((z) => ({ z: z, off: true, text: '↓ ' + levelLabel(z) })))
+    .sort((a, b) => b.z.price - a.z.price);
+  rows.forEach((r) => {
+    r.w = estimatePatternLabelWidth(r.text, size);
+    r.labY = Math.max(top, Math.min(bot, y(r.z.price)));
+  });
+  for (let i = 1; i < rows.length; i++) rows[i].labY = Math.max(rows[i].labY, rows[i - 1].labY + gap);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    rows[i].labY = Math.min(rows[i].labY, i === rows.length - 1 ? bot : rows[i + 1].labY - gap);
+  }
+  rows.forEach((r) => {
+    r.labX = xRight - r.w - 2;
+    (taken || []).slice().sort((a, b) => b.x1 - a.x1).forEach((o) => {
+      const box = { x1: r.labX, x2: r.labX + r.w, y1: r.labY - half, y2: r.labY + half };
+      if (boxesOverlap(box, o, 1)) r.labX = Math.max(PAD.l + 4, o.x1 - r.w - 6);
+    });
+  });
+  return rows;
+}
+
+// 形态开单面板「支压点位」：价格区画在 K 线下方，横线停在文字左侧
+export function drawPatternLevels(svg, pack, xIndex, y, xRight, plotTop, plotBottom, planLayout) {
+  if (!pack || !pack.ok) return;
+  const gZones = svgEl('g', { class: 'patlv-zones', 'pointer-events': 'none' });
+  const gLabels = svgEl('g', { class: 'patlv-labels' });
+  const taken = ((planLayout && planLayout.order && planLayout.order.lines) || []).map((r) => r.box)
+    .concat(((planLayout && planLayout.marks) || []).map((m) => m.box)).filter(Boolean);
+
+  layoutPatternLevels(pack, y, xRight, plotTop, plotBottom, taken).forEach((r) => {
+    const z = r.z;
+    const color = z.role === 'sup' ? 'var(--up)' : 'var(--down)';
+    if (!r.off) {
+      const yy = y(z.price);
+      const yTop = y(z.hi);
+      const x1 = Math.max(PAD.l, Math.min(xRight - 20, xIndex(z.startI)));
+      const x2 = Math.max(x1 + 4, r.labX - 14);
+      gZones.appendChild(svgEl('rect', {
+        x: x1.toFixed(1), y: yTop.toFixed(1), width: (x2 - x1).toFixed(1), height: Math.max(2, y(z.lo) - yTop).toFixed(1),
+        fill: color, opacity: z.grade === '多' ? '.17' : (z.grade === '中' ? '.12' : '.07'),
+      }));
+      gZones.appendChild(svgEl('line', {
+        x1: x1.toFixed(1), x2: x2.toFixed(1), y1: yy.toFixed(1), y2: yy.toFixed(1),
+        stroke: color, 'stroke-width': z.grade === '多' ? '1.6' : '1.1',
+        'stroke-dasharray': z.grade === '多' ? '' : (z.grade === '中' ? '7 3' : '2 4'), opacity: '.8',
+      }));
+      gZones.appendChild(svgEl('line', {
+        x1: x2.toFixed(1), x2: (r.labX - 2).toFixed(1), y1: yy.toFixed(1), y2: r.labY.toFixed(1),
+        stroke: color, 'stroke-width': '1', 'stroke-dasharray': '2 2', opacity: '.65',
+      }));
+      z.points.forEach((p) => {
+        const cx = xIndex(p.i);
+        if (cx < PAD.l || cx > xRight) return;
+        gZones.appendChild(svgEl('circle', {
+          cx: cx.toFixed(1), cy: y(p.price).toFixed(1), r: '3', fill: 'none', stroke: color, 'stroke-width': '1.3', opacity: '.85',
+        }));
+      });
+    }
+    const g = svgEl('g', { class: 'patlv-label', 'data-patlv-role': z.role });
+    const tip = svgEl('title', {});
+    tip.textContent = levelTitle(z);
+    g.appendChild(tip);
+    const t = svgEl('text', {
+      x: r.labX.toFixed(1), y: r.labY.toFixed(1), fill: color,
+      'font-size': '11', 'font-weight': '700', 'font-family': 'var(--font-mono)',
+      'text-anchor': 'start', 'dominant-baseline': 'central',
+      stroke: 'var(--bg)', 'stroke-width': '3.2', 'paint-order': 'stroke',
+    });
+    t.textContent = r.text;
+    g.appendChild(t);
+    gLabels.appendChild(g);
+  });
+
+  const candlesEl = svg.querySelector ? svg.querySelector('#ck-candles') : null;
+  if (candlesEl && candlesEl.parentNode === svg) svg.insertBefore(gZones, candlesEl);
+  else svg.appendChild(gZones);
+  svg.appendChild(gLabels);
 }
 
 export function drawPatSr(svg, pack, xIndex, y, xRight, plotTop, plotBottom, lastPx) {

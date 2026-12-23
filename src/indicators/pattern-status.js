@@ -9,6 +9,14 @@ export function patternObserveOnly(mktId, tf, mode) {
   return !v || v.verdict !== 'pass';
 }
 
+// 面板「成本限制」一行的文字；没有这项限制时返回 null
+export function costLimitView(cost) {
+  if (!cost) return null;
+  const nums = 'ATR ' + cost.atr.toFixed(2) + '，需 ' + cost.needAtr.toFixed(2);
+  if (cost.free) return { warn: true, head: '已放开', nums: nums };
+  return cost.low ? { warn: true, head: '波动不足，暂不开单', nums: nums } : { warn: false, head: '波动达标', nums: nums };
+}
+
 function bjStamp(sec) {
   const p = tzParts('Asia/Shanghai', new Date(sec * 1000));
   return pad2(p.mo) + '-' + pad2(p.d) + ' ' + pad2(p.h) + ':' + pad2(p.mi);

@@ -1,7 +1,8 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
 import { PATTERN_STATS_MIN_N, getH1Signal, getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
-import { h1SignalView, patternWording } from '../indicators/pattern-status.js';
+import { costLimitView, h1SignalView, patternWording } from '../indicators/pattern-status.js';
+import { getPatternLevels, levelLabel, levelTitle } from '../indicators/pattern-level.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain } from '../net/loader.js';
@@ -113,9 +114,50 @@ function renderH1Signal(ticker) {
     '黄金 1 小时形态开单（仅供参考，不限制本周期开单），档位跟随当前选择（xaudz 按经典）。下方是本周期独立计算的订单和点位。';
 }
 
-function renderVerdict(mode) {
+// 成本限制的状态与开关；1 小时、永续和 xaudz 没有这项限制，不显示这一行
+function renderCostLimit(pack) {
+  const row = $('patCostRow');
+  const el = $('patCost');
+  const btn = $('btnPatternCost');
+  if (!row || !el) return;
+  const v = costLimitView(pack.cost);
+  row.hidden = !v;
+  if (!v) return;
+  el.className = 'pat-cost ' + (v.warn ? 'is-warn' : '');
+  el.textContent = v.head + '\n' + v.nums;
+  if (btn) btn.setAttribute('aria-pressed', String(!!state.patternCostFree));
+}
+
+// 「支压点位」：这里只列最近的一档，全部点位画在主图上
+function renderLevels(klines) {
+  const el = $('patLevels');
+  const btn = $('btnPatternLevels');
+  if (!el) return;
+  const on = !!state.patternLevelsOn;
+  if (btn) btn.setAttribute('aria-pressed', String(on));
+  const pack = on ? getPatternLevels(klines) : null;
+  el.className = 'pat-val num pat-levels' + (pack && pack.ok ? '' : ' is-muted');
+  if (!pack || !pack.ok) {
+    el.textContent = on ? '至少需要 ' + pack.need + ' 根已收盘 K 线' : '点左侧按钮，在图上标出支撑和压力';
+    el.title = '';
+    return;
+  }
+  const line = (z, cls, name) => '<span class="' + cls + '">' + (z ? levelLabel(z) : name + ' 已加载范围内没有') + '</span>';
+  el.innerHTML = line(pack.res[0], 'dn', '压力') + line(pack.sup[0], 'up', '支撑') +
+    '<small>图上共 ' + pack.res.length + ' 个压力、' + pack.sup.length + ' 个支撑</small>';
+  el.title = pack.res.slice().reverse().concat(pack.sup).map(levelTitle).join('\n\n') +
+    '\n\n描述已走出的价格形态，不预测反转：黄金历史回看，价格到这些点位后先反弹的比例和同距离的随机位置差不多，形态依据多的也不更容易守住。';
+}
+
+function renderVerdict(mode, pack) {
   const el = $('patVerdict');
   if (!el) return;
+  if (pack.overCost > 0) {
+    el.textContent = '不适用 · 含 ' + pack.overCost + ' 笔成本超限';
+    el.className = 'pat-val pat-stat is-muted';
+    el.title = '离线回测按有成本限制的规则计算。放开限制后图上多出成本超限的单，回测结论不适用，全部按仅观察显示。';
+    return;
+  }
   const v = patternValidationFor(state.mkt, state.tf, mode);
   if (!v) {
     el.textContent = '未检验';
@@ -354,9 +396,11 @@ export function renderPatternPanel(klines, ticker) {
   }
 
   renderShape(klines || state.klines || [], pack);
+  renderLevels(klines || state.klines || []);
   renderH1Signal(ticker !== undefined ? ticker : state.ticker);
   renderStats(pack.stats);
-  renderVerdict(curMode);
+  renderCostLimit(pack);
+  renderVerdict(curMode, pack);
   renderNowSignal();
 
   if (pnlEl) {
@@ -472,6 +516,27 @@ export function bindPatternFloat() {
       recalcPatternPlan({ fetch: false });
     });
   });
+
+  const levelsBtn = $('btnPatternLevels');
+  if (levelsBtn) {
+    levelsBtn.addEventListener('click', () => {
+      state.patternLevelsOn = !state.patternLevelsOn;
+      saveInd();
+      state.chartScale = null;
+      const klines = barsForChart();
+      drawChart(klines, state.ticker, state.hover);
+      renderPatternPanel(klines, state.ticker);
+    });
+  }
+
+  const costBtn = $('btnPatternCost');
+  if (costBtn) {
+    costBtn.addEventListener('click', () => {
+      state.patternCostFree = !state.patternCostFree;
+      saveInd();
+      recalcPatternPlan({ fetch: false });
+    });
+  }
 
   if (foldBtn) {
     foldBtn.addEventListener('click', () => {
