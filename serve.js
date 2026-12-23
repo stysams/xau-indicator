@@ -38,6 +38,7 @@ const TF_CACHE_TTL_MS = {
   '1d': 60000,
   '7d': 60000,
 };
+const TF_SPAN_MS = { '10s': 10000, '1m': 60000, '3m': 180000, '5m': 300000, '15m': 900000, '30m': 1800000 };
 const apiCache = new Map();
 const apiInflight = new Map();
 const hostRetryAt = new Map();
@@ -72,6 +73,13 @@ function safePath(urlPath) {
 function cacheTtlMs(incoming) {
   const tf = incoming.searchParams.get('kline_type') || incoming.searchParams.get('interval') || '';
   return TF_CACHE_TTL_MS[tf] || 5000;
+}
+
+// 缓存与合并请求都不能跨过 K 线收盘：收盘前取到的最后一根还没走完，页面拿到后不会再轮询纠正。
+// 把当前是第几根并入键里，过了收盘自然换新键。1 小时及以上都在整点收盘，按小时分段
+function barSlot(incoming) {
+  const tf = incoming.searchParams.get('kline_type') || incoming.searchParams.get('interval') || '';
+  return tf ? Math.floor(Date.now() / (TF_SPAN_MS[tf] || 3600000)) : '';
 }
 
 function cacheGet(key) {
@@ -213,7 +221,7 @@ function proxyApi(req, res) {
   }
 
   const pathWithQuery = incoming.pathname + incoming.search;
-  const cacheKey = apiHost + '|' + pathWithQuery;
+  const cacheKey = apiHost + '|' + pathWithQuery + '|' + barSlot(incoming);
   const cached = cacheGet(cacheKey);
   if (cached) {
     res.writeHead(200, {

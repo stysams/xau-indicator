@@ -28,28 +28,35 @@ export function ensureBars(tf, count, force) {
   const key = reqId + ':' + tf;
   const running = inflight.get(key);
   if (running && running.want >= want) return running.job;
+  const askedAt = Date.now();
+  const pushed = new Map();
   const job = getJson(klineUrl(tf, want), { isStale: () => reqId !== state.reqId }).then((raw) => {
     if (reqId !== state.reqId || !raw) return null;
     const bars = parseKlines(raw);
     // 10 秒线由快单模块维护，不进仓库
     if (!bars.length || tf === '10s') return bars;
     const lastT = bars[bars.length - 1].t;
-    // 请求途中推送可能已经走到下一根，保留接口还没有的部分
-    const newer = (state.mtf[tf] || []).filter((b) => b.t > lastT);
-    state.mtf[tf] = bars.concat(newer).slice(-want);
-    state.barMeta[tf] = { asked: want, synced: true, at: Date.now() };
+    // 接口返回的是请求那一刻的快照：途中收盘的那根以推送为准，已走到的下一根也要保留
+    const newer = (state.mtf[tf] || []).concat([...pushed.values()]).filter((b) => b.t > lastT);
+    const merged = new Map(bars.map((b) => [b.t, pushed.get(b.t) || b]));
+    newer.forEach((b) => merged.set(b.t, b));
+    state.mtf[tf] = [...merged.values()].sort((x, y) => x.t - y.t).slice(-want);
+    // 记请求发起的时刻：重连时据此判断最后一根取到时是否已经收盘
+    state.barMeta[tf] = { asked: want, synced: true, at: askedAt };
     return state.mtf[tf];
   }).finally(() => {
     const cur = inflight.get(key);
     if (cur && cur.job === job) inflight.delete(key);
   });
-  inflight.set(key, { want: want, job: job });
+  inflight.set(key, { want: want, job: job, pushed: pushed });
   return job;
 }
 
 // 推送的 K 线写入仓库。没有历史时忽略，避免只有一两根就被当成完整数据。
 // 与上一根不相邻说明中间漏了推送（或刚过休市），标记后由下一轮检查补拉一次
 export function pushBar(tf, bar) {
+  const running = inflight.get(state.reqId + ':' + tf);
+  if (running) running.pushed.set(bar.t, bar);
   const m = state.barMeta[tf];
   const list = state.mtf[tf] || [];
   if (!m || !list.length) return;

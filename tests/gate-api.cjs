@@ -119,9 +119,10 @@ async function check(entry, host, mode, selected, futures = false) {
         },
       },
     };
+    let shift = 0;
     const context = {
       require: (name) => dependencies[name] || require(name),
-      __dirname: root, Buffer, URL, setTimeout, clearTimeout,
+      __dirname: root, Buffer, URL, setTimeout, clearTimeout, Date: { now: () => Date.now() + shift },
       process: { env: { HOST: '0.0.0.0' }, stderr: { write() {} } },
     };
     vm.runInNewContext(fs.readFileSync(path.join(root, 'serve.js'), 'utf8'), context);
@@ -150,6 +151,16 @@ async function check(entry, host, mode, selected, futures = false) {
     assert.equal(upstreamCount, 1, 'TTL 内再次请求直接命中缓存');
     assert.equal(hit.status, 200);
     assert.equal(hit.headers['X-Proxy-Cache'], 'HIT');
+
+    // 2b2) 缓存不跨过 K 线收盘：55 秒取到的 1 分线，57 秒可以复用，下一分钟 2 秒必须重新取
+    const minuteUrl = '/api/v4/tradfi/symbols/XAUUSD/klines?kline_type=1m&limit=241';
+    const toSecond = (sec) => { shift += ((sec * 1000 - ((Date.now() + shift) % 60000)) + 60000) % 60000; };
+    toSecond(55);
+    assert.equal((await callServe(minuteUrl)).headers['X-Proxy-Cache'], 'MISS');
+    toSecond(57);
+    assert.equal((await callServe(minuteUrl)).headers['X-Proxy-Cache'], 'HIT', '同一根内复用缓存');
+    toSecond(2);
+    assert.equal((await callServe(minuteUrl)).headers['X-Proxy-Cache'], 'MISS', '跨过收盘后不能再给没走完的那根');
 
     // 2c) 全局并发队列上限 <= 3
     delayMs = 260;

@@ -83,6 +83,20 @@ state.mkt = 'btc';
 release();
 assert((await old) === null && !state.mtf['1m'], '切换品种后丢弃旧响应');
 
+// 6a) 请求途中这根收盘并走到下一根：收盘价以推送为准，不能留下没走完的快照
+reset();
+hold = true;
+release = null;
+const crossing = ensureBars('1m', 180);
+while (!release) await new Promise((r) => setTimeout(r, 10));
+hold = false;
+pushBar('1m', bar(NOW, 1.77));
+pushBar('1m', bar(NOW + 60, 1.88));
+release();
+const crossed = await crossing;
+assert(crossed.length === 240 && crossed.at(-2).t === NOW && crossed.at(-2).c === 1.77, '途中收盘的那根用推送的收盘价');
+assert(crossed.at(-1).t === NOW + 60 && crossed.at(-1).c === 1.88 && crossed.at(-3).c === 1.5, '保留途中新开的一根，其余仍用接口数据');
+
 // 6b) 排队中切换品种，未发出的旧品种请求直接跳过，不占用 API 额度
 reset();
 const queuedUrlsBefore = urls.length;
