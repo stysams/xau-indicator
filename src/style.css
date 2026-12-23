@@ -2032,7 +2032,33 @@ body.is-float-drag, body.is-float-drag * {
   border-bottom: 1.6px solid var(--up);
 }
 
-/* 形态开单交易面板浮窗：配色取自页面主题变量，与 AI 面板、快单浮窗一致 */
+/* 形态开单面板与点位记录弹窗用深色：在这两处改写页面主题变量，里面的按钮、表格、涨跌色随之变深。
+   底色取页面青绿的深灰调，不用纯黑；文字和涨跌色降低亮度与饱和度，长时间看不刺眼 */
+.pat-panel, .log-dlg {
+  color-scheme: dark;
+  --bg: #2b403e;
+  --panel-2: #1c2d2c;
+  --border: rgba(198, 222, 217, .13);
+  --ink-1: #dbe6e3;
+  --ink-2: #b2c3c0;
+  --ink-3: #8a9f9c;
+  --accent: #7dbdb5;
+  --accent-soft: rgba(125, 189, 181, .16);
+  --on-accent: #edf5f3;
+  --up: #74bf97;
+  --down: #e08d84;
+  --up-soft: rgba(116, 191, 151, .17);
+  --down-soft: rgba(224, 141, 132, .17);
+  --warn: #d3a861;
+  --pat-bg: #223433;
+  --pat-fill: #2f7772;
+}
+html[data-color="cn"] :is(.pat-panel, .log-dlg) {
+  --up: #e08d84;
+  --down: #74bf97;
+  --up-soft: rgba(224, 141, 132, .17);
+  --down-soft: rgba(116, 191, 151, .17);
+}
 .pat-panel {
   position: fixed;
   z-index: calc(var(--z-float) + 2);
@@ -2041,7 +2067,6 @@ body.is-float-drag, body.is-float-drag * {
   left: auto;
   top: auto;
   width: min(336px, calc(100vw - 24px));
-  --pat-bg: color-mix(in srgb, var(--bg) 96%, #ffffff);
   --pat-head-bg: var(--panel-2);
   --pat-key-bg: color-mix(in srgb, var(--panel-2) 55%, var(--pat-bg));
   --pat-line: color-mix(in srgb, var(--accent) 14%, var(--border));
@@ -2050,7 +2075,7 @@ body.is-float-drag, body.is-float-drag * {
   --pat-up: var(--up);
   --pat-dn: var(--down);
   --pat-accent: var(--accent);
-  --pat-warn: color-mix(in srgb, var(--warn) 74%, var(--ink-1));
+  --pat-warn: var(--warn);
   background: var(--pat-bg);
   color: var(--pat-ink);
   border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
@@ -2287,8 +2312,8 @@ body.is-float-drag, body.is-float-drag * {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 .pat-mode-seg button[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--pat-fill);
+  border-color: var(--pat-fill);
   color: var(--on-accent);
 }
 
@@ -2300,14 +2325,14 @@ body.is-float-drag, body.is-float-drag * {
   min-height: 30px;
   border: 0;
   border-radius: 7px;
-  background: var(--accent);
+  background: var(--pat-fill);
   color: var(--on-accent);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
-.pat-now-btn:hover { background: color-mix(in srgb, var(--accent) 86%, var(--ink-1)); }
+.pat-now-btn:hover { background: color-mix(in srgb, var(--pat-fill) 88%, #000000); }
 .pat-now-btn:active { transform: translateY(1px); }
 .pat-now-btn.pat-toggle[aria-pressed="false"] {
   background: transparent;
@@ -2361,12 +2386,12 @@ body.is-float-drag, body.is-float-drag * {
   height: min(460px, calc(100dvh - 48px));
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  background: var(--bg);
+  background: var(--pat-bg);
   color: var(--ink-1);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
-.log-dlg::backdrop { background: color-mix(in srgb, var(--ink-1) 16%, transparent); }
+.log-dlg::backdrop { background: rgba(15, 35, 34, .28); }
 .log-panel { display: flex; flex-direction: column; height: 100%; }
 .log-sub { margin-top: 3px; font-size: 12px; color: var(--ink-2); }
 .log-actions { display: flex; gap: 6px; flex-shrink: 0; }
@@ -2381,7 +2406,7 @@ body.is-float-drag, body.is-float-drag * {
 .log-body table { font-size: 12px; }
 .log-body table[hidden], .log-body .sim-empty[hidden] { display: none; }
 .log-body th, .log-body td { padding: 4px 6px; white-space: nowrap; }
-.log-body th { position: sticky; top: 0; padding-block: 9px; background: var(--bg); color: var(--ink-2); }
+.log-body th { position: sticky; top: 0; padding-block: 9px; background: var(--pat-bg); color: var(--ink-2); }
 .log-body :is(th, td):nth-child(-n + 3) { text-align: left; }
 .log-body td:nth-child(-n + 3) { font-family: var(--font); }
 .log-body td:nth-child(2) { font-weight: 750; }
