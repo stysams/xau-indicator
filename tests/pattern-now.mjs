@@ -56,12 +56,13 @@ for (let seed = 1; seed <= 25; seed++) {
 
 // 5. 本机记录校验
 {
-  const good = { at: 1, tf: '1m', mode: 'safe', dir: -1, ups: 1, dns: 4, entry: 10, sl: 12, tp1: 8, tp2: 6 };
+  const good = { at: 1, tf: '1m', mode: 'safe', atr: 3, dir: -1, ups: 1, dns: 4, entry: 10, sl: 12, tp1: 8, tp2: 6 };
   assert(JSON.stringify(normalizeNowRecord({ ...good, extra: 1 })) === JSON.stringify(good), '合格记录原样保留，多余字段去掉');
   for (const bad of [null, 'x', { ...good, dir: 0 }, { ...good, sl: null }, { ...good, entry: '10' }, { ...good, tf: '<b>' }, { ...good, tf: 'constructor' }]) {
     assert(normalizeNowRecord(bad) === null, '不合格记录应丢弃：' + JSON.stringify(bad));
   }
   assert(normalizeNowRecord({ ...good, mode: 'zzz' }).mode === 'classic', '未知档位按经典');
+  assert(normalizeNowRecord({ ...good, atr: undefined }).atr === null, '没有 ATR 倍数的旧记录按默认');
 }
 
 console.log('PASS pattern-now');

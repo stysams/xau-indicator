@@ -2288,7 +2288,7 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .pat-mode-val { padding: 4px 8px; }
 .pat-mode-seg {
   display: inline-grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   width: 100%;
   gap: 4px;
 }
@@ -2304,9 +2304,6 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
   cursor: pointer;
   line-height: 1.25;
 }
-@media (max-width: 360px) {
-  .pat-mode-seg button { padding-inline: 3px; }
-}
 .pat-mode-seg button:hover {
   color: var(--pat-ink);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
@@ -2316,6 +2313,21 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
   border-color: var(--pat-fill);
   color: var(--on-accent);
 }
+
+/* 经典档的 ATR 滑杆 */
+.pat-val.pat-atr { flex-wrap: nowrap; gap: 8px; }
+.pat-atr input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--pat-accent);
+  cursor: pointer;
+}
+.pat-atr input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+.pat-atr output { flex: 0 0 auto; min-width: 3.4em; font-size: 11.5px; text-align: right; }
+.pat-atr output.is-custom { color: var(--pat-warn); }
+.pat-btn:disabled { opacity: .45; cursor: default; }
 
 /* 当前信号与点位记录 */
 .pat-now-row .pat-key { padding: 6px; }

@@ -4,7 +4,7 @@ import { barsForChart } from '../net/rest.js';
 import { normalizeFibMode } from '../indicators/fib.js';
 import { POC_BINS, POC_MODES, normalizePocBins, normalizePocMode } from '../indicators/poc.js';
 import { normalizePatSrSide, normalizePatSrSource } from '../indicators/pattern-sr.js';
-import { normalizePatternMode } from '../indicators/pattern.js';
+import { normalizeAtrMult, normalizePanelMode } from '../indicators/pattern.js';
 import { AVERAGE_KINDS, AVERAGE_TFS, averageLineId, normalizeAverageLines } from '../indicators/moving-average.js';
 import { formatManualSr, getManualSr, parseManualSr } from '../indicators/sr.js';
 import { $, state } from '../state.js';
@@ -245,8 +245,15 @@ export function loadInd() {
     }
     if (typeof raw.fibMode === 'string') state.fibMode = normalizeFibMode(raw.fibMode);
     if (typeof raw.fibExt === 'boolean') state.fibExt = raw.fibExt;
-    if (typeof raw.patternMode === 'string') state.patternMode = normalizePatternMode(raw.patternMode);
+    if (typeof raw.patternMode === 'string') state.patternMode = normalizePanelMode(raw.patternMode);
     if (typeof raw.patternCostFree === 'boolean') state.patternCostFree = raw.patternCostFree;
+    if (raw.patternAtr && typeof raw.patternAtr === 'object') {
+      state.patternAtr = {};
+      Object.keys(raw.patternAtr).forEach((k) => {
+        const v = normalizeAtrMult(raw.patternAtr[k]);
+        if (v != null) state.patternAtr[k] = v;
+      });
+    }
     if (typeof raw.patternLevelsOn === 'boolean') state.patternLevelsOn = raw.patternLevelsOn;
     if (typeof raw.fastBeep === 'boolean') state.fastBeep = raw.fastBeep;
     state.bollStyle = readBollStyle(raw.bollStyle);
@@ -265,8 +272,9 @@ export function saveInd() {
       stackCollapsed: !!state.stackCollapsed,
       stackDraw: Object.assign({}, state.stackDraw),
       fibMode: normalizeFibMode(state.fibMode), fibExt: !!state.fibExt,
-      patternMode: normalizePatternMode(state.patternMode),
+      patternMode: normalizePanelMode(state.patternMode),
       patternCostFree: !!state.patternCostFree,
+      patternAtr: Object.assign({}, state.patternAtr),
       patternLevelsOn: !!state.patternLevelsOn,
       srMode: state.srMode,
       patSrSource: normalizePatSrSource(state.patSrSource),
@@ -402,7 +410,7 @@ export function syncIndButtons() {
     if (!state.ind.pattern) patternBox.classList.remove('is-placed');
     else if (!state.patternDrag) applyPatternPos(false);
   }
-  const patMode = normalizePatternMode(state.patternMode);
+  const patMode = normalizePanelMode(state.patternMode);
   document.querySelectorAll('button[data-pattern-mode]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.patternMode === patMode));
   });

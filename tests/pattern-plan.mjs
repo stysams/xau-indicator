@@ -1,6 +1,7 @@
 import { tfSpanMs } from '../src/core/bars.js';
 import { bwRankWindow } from '../src/core/math.js';
 import {
+  ATR_MULT,
   BE_CUSHION_ATR,
   SESSION_PROFILES,
   SESSION_PROFILES_3M,
@@ -13,9 +14,13 @@ import {
   detectSweepPattern,
   efficiencyRatio,
   formatSessionMults,
+  getPatternPlan,
   isBlockedByWall,
   isChasingExtreme,
+  normalizeAtrMult,
+  normalizePanelMode,
   normalizePatternMode,
+  panelAtrMult,
   rangePosInDir,
   sessionProfileForTs,
 } from '../src/indicators/pattern.js';
@@ -763,6 +768,71 @@ SHORT_CFG.byTf['1m'].maxCostR = 0;
     const tp1Dist = Math.abs(o.tp1 - o.entry);
     approx(tp1Dist, slDist, { tol: 1e-6, label: '1m 经典档每单 TP1 与止损必须严格 1:1' });
   });
+}
+
+// 18. ATR 滑杆：只作用于经典档，TP1:SL 仍为 1:1、TP2 的 R 倍数不变；没拉动时与原来逐单一致
+{
+  assert(['classic', 'strict', 'xaudz'].every((m) => normalizePanelMode(m) === m), '面板保留经典、稳健与 xaudz');
+  assert(['safe', 'zzz', undefined].every((m) => normalizePanelMode(m) === 'classic'), '旧设置里的防追顶回到经典');
+  assert(normalizeAtrMult(3.2) === 3 && normalizeAtrMult(0) === ATR_MULT.min && normalizeAtrMult(99) === ATR_MULT.max, '倍数应取到最近一格并限幅');
+  assert([null, undefined, '3', NaN].every((v) => normalizeAtrMult(v) === null), '不是数字时沿用默认');
+
+  const key = (o) => [o.i, o.dir, o.entry, o.origSl, o.tp1, o.tp2, o.status, o.exitI].join('|');
+  const cases = [['xau', '1m', 60, 2.6], ['xau', '5m', 300, 6], ['eth', '5m', 300, 6]];
+  for (const [mktId, tf, step, vol] of cases) {
+    state.mkt = mktId;
+    state.tf = tf;
+    const bars = randomWalkOHLC({ n: 3000, seed: 20261223, vol: vol, step: step });
+    const now = (bars[bars.length - 1].t + 86400) * 1000;
+    const run = (mode, opts) => computePatternPlan(bars, null, now, mode, opts);
+    const base = run('classic');
+    const tag = mktId + ' ' + tf + ' ';
+    assert(base.atrMult === null && base.history.length > 5, tag + '默认倍数应有成交：' + base.history.length);
+    assert(run('classic', { atrMult: null }).history.map(key).join() === base.history.map(key).join(), tag + '不传倍数应逐单一致');
+    for (const m of [1.5, 3, 6]) {
+      const p = run('classic', { atrMult: m });
+      assert(p.atrMult === m && p.session.slMult === m, tag + '应采用滑杆倍数 ' + m);
+      for (const o of p.history) {
+        const risk = Math.abs(o.entry - o.origSl);
+        const def = sessionProfileForTs(o.t * 1000, tf);
+        approx(risk, o.atr * m, { tol: 1e-6, label: tag + '止损应为 ' + m + ' 倍 ATR' });
+        approx(Math.abs(o.tp1 - o.entry), risk, { tol: 1e-6, label: tag + 'TP1 应与止损 1:1' });
+        approx(Math.abs(o.tp2 - o.entry), risk * def.tp2Mult / def.slMult, { tol: 1e-6, label: tag + 'TP2 的 R 倍数不变' });
+      }
+      if (p.cost) approx(p.cost.needAtr, base.cost.needAtr * base.session.slMult / m, { tol: 1e-9, label: tag + '所需 ATR 随倍数反向变化' });
+    }
+    for (const mode of ['safe', 'strict']) {
+      assert(run(mode, { atrMult: 6 }).history.map(key).join() === run(mode).history.map(key).join(), tag + mode + ' 不受滑杆影响');
+    }
+  }
+
+  // 页面读取：按品种和周期分别记，选到固定默认值等于没调；拉动后一律仅观察
+  state.mkt = 'xau';
+  state.tf = '15m';
+  state.patternMode = 'classic';
+  const bars15 = randomWalkOHLC({ n: 300, seed: 9, vol: 8, step: 900 });
+  state.patternAtr = {};
+  assert(panelAtrMult('15m') === null && getPatternPlan(bars15, null).observeOnly === false, '15m 经典默认倍数已通过回测，按信号显示');
+  state.patternAtr = { 'xau:15m': 6 };
+  const custom = getPatternPlan(bars15, null);
+  state.patternMode = 'strict';
+  const strict15 = getPatternPlan(bars15, null);
+  assert(strict15.mode === 'strict' && strict15.atrMult === null && strict15.observeOnly === false, '稳健档不受滑杆影响，15m 仍按信号显示');
+  state.patternMode = 'classic';
+  assert(custom.atrMult === 6 && custom.observeOnly === true, '拉动后应重算并标仅观察');
+  assert(panelAtrMult('1m') === null && panelAtrMult('1h') === null, '其它周期不受影响');
+  state.patternAtr = { 'xau:15m': 4, 'xau:1h': 2.5, 'eth:1m': 1.5 };
+  assert(panelAtrMult('15m') === null, '选到默认 4 倍等于没调');
+  assert(panelAtrMult('1h') === 2.5, '1 小时突破默认 2.8 倍，选 2.5 倍算改动');
+  state.mkt = 'eth';
+  assert(panelAtrMult('1m') === 1.5, '永续默认倍数随时段变，选到相同数字也算改动');
+  state.mkt = 'xau';
+  state.tf = '1m';
+  state.patternAtr = { 'xau:1m': 6 };
+  state.patternMode = 'xaudz';
+  assert(!getPatternPlan(randomWalkOHLC({ n: 180, seed: 9, vol: 2, step: 60 }), null).atrMult, 'xaudz 不受滑杆影响');
+  state.patternMode = 'classic';
+  state.patternAtr = {};
 }
 
 console.log('PASS pattern-plan');

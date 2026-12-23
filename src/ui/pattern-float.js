@@ -1,6 +1,8 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
-import { PATTERN_STATS_MIN_N, getH1Signal, getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
+import {
+  ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getH1Signal, getPatternPlan, normalizeAtrMult, normalizePanelMode, panelAtrMult,
+} from '../indicators/pattern.js';
 import { costLimitView, h1SignalView, patternWording } from '../indicators/pattern-status.js';
 import { getPatternLevels, levelLabel, levelTitle } from '../indicators/pattern-level.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
@@ -114,6 +116,41 @@ function renderH1Signal(ticker) {
     '黄金 1 小时形态开单（仅供参考，不限制本周期开单），档位跟随当前选择（xaudz 按经典）。下方是本周期独立计算的订单和点位。';
 }
 
+// ATR 滑杆只给经典档：稳健的回测结论只对默认倍数成立，xaudz 有自己的止损算法，都不显示这一行
+function renderAtrSlider(mode) {
+  const row = $('patAtrRow');
+  const input = $('patAtr');
+  const out = $('patAtrVal');
+  const reset = $('btnPatternAtrReset');
+  if (!row || !input || !out || !reset) return;
+  row.hidden = mode !== 'classic';
+  if (row.hidden) return;
+  const picked = panelAtrMult(state.tf);
+  const defs = defaultAtrMults(state.tf);
+  const text = '×' + (picked != null ? String(picked) : defs.join('/'));
+  input.min = String(ATR_MULT.min);
+  input.max = String(ATR_MULT.max);
+  input.step = String(ATR_MULT.step);
+  input.value = String(picked != null ? picked : defs[0]);
+  input.setAttribute('aria-valuetext', (picked != null ? '' : '默认 ') + text);
+  out.textContent = text;
+  out.className = 'num' + (picked != null ? ' is-custom' : '');
+  reset.disabled = picked == null;
+  reset.title = '恢复默认 ×' + defs.join(' / ×');
+}
+
+// 按「品种:周期」分别记；回到默认倍数时删掉记录，以后默认值调整能跟着变
+function setPanelAtr(v) {
+  const key = state.mkt + ':' + state.tf;
+  const mult = normalizeAtrMult(v);
+  state.patternAtr = Object.assign({}, state.patternAtr, { [key]: mult });
+  if (panelAtrMult(state.tf) == null) delete state.patternAtr[key];
+  state.chartScale = null;
+  const klines = barsForChart();
+  drawChart(klines, state.ticker, state.hover);
+  renderPatternPanel(klines, state.ticker);
+}
+
 // 成本限制的状态与开关；1 小时、永续和 xaudz 没有这项限制，不显示这一行
 function renderCostLimit(pack) {
   const row = $('patCostRow');
@@ -156,6 +193,12 @@ function renderVerdict(mode, pack) {
     el.textContent = '不适用 · 含 ' + pack.overCost + ' 笔成本超限';
     el.className = 'pat-val pat-stat is-muted';
     el.title = '离线回测按有成本限制的规则计算。放开限制后图上多出成本超限的单，回测结论不适用，全部按仅观察显示。';
+    return;
+  }
+  if (pack.atrMult != null) {
+    el.textContent = '不适用 · ATR 已改为 ×' + pack.atrMult;
+    el.className = 'pat-val pat-stat is-muted';
+    el.title = '离线回测按默认倍数 ×' + defaultAtrMults(state.tf).join(' / ×') + ' 计算。拉动 ATR 滑杆后回测结论不适用，全部按仅观察显示；点「默认」恢复。';
     return;
   }
   const v = patternValidationFor(state.mkt, state.tf, mode);
@@ -288,7 +331,7 @@ export function renderPatternPanel(klines, ticker) {
   // 未通过回测检验的组合不显示成订单，只标方向
   const observe = !!pack.observeOnly;
   const watch = !active ? pack.watch : null;
-  const curMode = normalizePatternMode(state.patternMode);
+  const curMode = normalizePanelMode(state.patternMode);
   const isXaudz = curMode === 'xaudz';
   document.querySelectorAll('button[data-pattern-mode]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.patternMode === curMode));
@@ -399,6 +442,7 @@ export function renderPatternPanel(klines, ticker) {
   renderLevels(klines || state.klines || []);
   renderH1Signal(ticker !== undefined ? ticker : state.ticker);
   renderStats(pack.stats);
+  renderAtrSlider(curMode);
   renderCostLimit(pack);
   renderVerdict(curMode, pack);
   renderNowSignal();
@@ -509,13 +553,25 @@ export function bindPatternFloat() {
 
   document.querySelectorAll('button[data-pattern-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const next = normalizePatternMode(btn.dataset.patternMode);
+      const next = normalizePanelMode(btn.dataset.patternMode);
       if (state.patternMode === next) return;
       state.patternMode = next;
       saveInd();
       recalcPatternPlan({ fetch: false });
     });
   });
+
+  const atrInput = $('patAtr');
+  const atrReset = $('btnPatternAtrReset');
+  if (atrInput && atrReset) {
+    // 拖动中逐格重算，松手才写入本机
+    atrInput.addEventListener('input', () => setPanelAtr(Number(atrInput.value)));
+    atrInput.addEventListener('change', saveInd);
+    atrReset.addEventListener('click', () => {
+      setPanelAtr(null);
+      saveInd();
+    });
+  }
 
   const levelsBtn = $('btnPatternLevels');
   if (levelsBtn) {

@@ -199,6 +199,8 @@ export const state = {
   patternDrag: null,
   patternCollapsed: false,
   patternCostFree: false,
+  // 经典档止损的 ATR 倍数，键为「品种:周期」；没有记录的沿用默认倍数
+  patternAtr: {},
   patternLevelsOn: false,
   _patternLevelsKey: '',
   _patternLevels: null,

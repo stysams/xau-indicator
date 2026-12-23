@@ -1,7 +1,7 @@
 import { tfSpanMs } from '../core/bars.js';
 import { ema } from '../core/math.js';
 import { mkt } from '../state.js';
-import { normalizePatternMode, wilderAtrSeries } from './pattern.js';
+import { normalizeAtrMult, normalizePatternMode, wilderAtrSeries } from './pattern.js';
 import { TREND_MIN_BARS, analyzeTrend } from './pattern-trend.js';
 
 // 「当前信号」：点击时按图上现有 K 线给出一个多空方向和点位，只存成记录，
@@ -57,6 +57,8 @@ export function normalizeNowRecord(raw) {
     at: raw.at,
     tf: raw.tf,
     mode: normalizePatternMode(raw.mode),
+    // 拉动过 ATR 滑杆时的倍数，默认倍数为 null
+    atr: normalizeAtrMult(raw.atr),
     dir: raw.dir,
     ups: Number(raw.ups) || 0,
     dns: Number(raw.dns) || 0,

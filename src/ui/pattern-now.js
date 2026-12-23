@@ -1,6 +1,6 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { pad2, px } from '../core/format.js';
-import { getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
+import { getPatternPlan, normalizePatternMode, panelAtrMult } from '../indicators/pattern.js';
 import { NOW_HIST_MAX, NOW_TF_LABEL, barsMatchTf, computeNowSignal, normalizeNowRecord } from '../indicators/pattern-now.js';
 import { TREND_MIN_BARS } from '../indicators/pattern-trend.js';
 import { barsForChart } from '../net/rest.js';
@@ -60,7 +60,7 @@ function resultHtml(r, note) {
 
 function rowHtml(r) {
   return '<tr><td>' + stamp(r.at) + '</td><td class="' + sideCls(r) + '">' + sideText(r) + '</td>' +
-    '<td>' + NOW_TF_LABEL[r.tf] + ' · ' + MODE_LABEL[r.mode] + '</td>' +
+    '<td>' + NOW_TF_LABEL[r.tf] + ' · ' + MODE_LABEL[r.mode] + (r.atr ? ' ×' + r.atr : '') + '</td>' +
     [['入场', r.entry], ['止损', r.sl], ['TP1', r.tp1], ['TP2', r.tp2]]
       .map((x) => '<td data-k="' + x[0] + '">' + px(x[1]) + '</td>').join('') +
     '<td><button type="button" class="log-del" data-now-del="' + r.at + '" title="删除这条记录" aria-label="删除 ' + stamp(r.at) + ' 的记录">×</button></td></tr>';
@@ -81,9 +81,10 @@ export function renderNowSignal() {
   const out = $('patNow');
   if (!out) return;
   const recs = records();
-  // 换了品种、周期或档位后，上一次的结果不再代表当前图，只留在记录里
+  // 换了品种、周期、档位或 ATR 倍数后，上一次的结果不再代表当前图，只留在记录里
   const mode = normalizePatternMode(state.patternMode);
-  if (view.rec && (view.mkt !== state.mkt || view.rec.tf !== state.tf || view.rec.mode !== mode)) view.rec = null;
+  const atr = mode === 'classic' ? panelAtrMult(state.tf) : null;
+  if (view.rec && (view.mkt !== state.mkt || view.rec.tf !== state.tf || view.rec.mode !== mode || view.rec.atr !== atr)) view.rec = null;
   // 拦下点击的原因解除后（恢复行情、开盘、K 线到齐）提示随之消失
   if (!view.rec && view.msg) view.msg = blockedReason(barsForChart());
   const lastAt = recs.length ? recs[recs.length - 1].at : 0;
@@ -114,7 +115,7 @@ function takeNowSignal() {
   if (view.msg) return;
   const pack = getPatternPlan(klines, state.ticker);
   const sig = computeNowSignal(klines, pbClosedEnd(klines), pack, state.ticker && state.ticker.last, state.tf);
-  const rec = normalizeNowRecord({ ...sig, at: Date.now(), tf: state.tf, mode: state.patternMode });
+  const rec = normalizeNowRecord({ ...sig, at: Date.now(), tf: state.tf, mode: state.patternMode, atr: pack.atrMult });
   view.rec = rec;
   view.mkt = state.mkt;
   view.msg = setRecords(records(true).concat(rec)) ? '' : '未能存到本机';
