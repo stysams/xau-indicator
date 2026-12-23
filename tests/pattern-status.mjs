@@ -1,6 +1,6 @@
 // 「仅观察」标记：只有回测判为通过的组合才按开单信号显示
 import { getPatternPlan } from '../src/indicators/pattern.js';
-import { h1SignalView, longRunWinRate, patternObserveOnly, patternWording } from '../src/indicators/pattern-status.js';
+import { h1SignalView, patternObserveOnly, patternWording } from '../src/indicators/pattern-status.js';
 import { PATTERN_VALIDATION } from '../src/indicators/pattern-validation.js';
 import { state } from '../src/state.js';
 import { assert } from './_lib/assert.mjs';
@@ -47,19 +47,6 @@ assert(patternWording('做多 · 开 3600.00', true) === '偏多 · 参考 3600.
 assert(patternWording('已触TP1 · 持有', true) === '已触TP1 · 跟踪', '仅观察不写持有');
 assert(patternWording('做多 · 开 3600.00', false) === '做多 · 开 3600.00', '通过的组合保持原措辞');
 assert(patternWording(null, true) === '', '空值返回空串');
-
-// 长期胜率：取回测测试段，样本不足或没有记录时不显示
-try {
-  results[KEY] = { ...saved, winRate: 0.671, n: 5676, avgR: -0.034 };
-  const long = longRunWinRate('xau', '5m', 'classic');
-  assert(long.text === '长期 67%' && long.title.includes('5676 笔') && long.title.includes('-0.03R'), '应给出长期胜率、笔数与每笔期望');
-  results[KEY] = { ...saved, n: 99 };
-  assert(longRunWinRate('xau', '5m', 'classic') === null, '不足 100 笔不显示长期胜率');
-  delete results[KEY];
-  assert(longRunWinRate('xau', '5m', 'classic') === null, '没有回测记录不显示长期胜率');
-} finally {
-  results[KEY] = saved;
-}
 
 // 1 小时信号的文字
 {

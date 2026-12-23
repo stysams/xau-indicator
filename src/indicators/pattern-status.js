@@ -1,27 +1,12 @@
 import { pad2, px } from '../core/format.js';
 import { tzParts } from '../core/session.js';
-import { PATTERN_VALIDATION, patternValidationFor } from './pattern-validation.js';
-
-// 测试段少于该笔数时不展示长期胜率
-const LONG_RUN_MIN_N = 100;
+import { patternValidationFor } from './pattern-validation.js';
 
 // 只有离线回测判为「通过」的 品种 × 周期 × 档位 才按开单信号显示；
 // 未通过、样本不足、没有回测记录的组合一律标「仅观察」。
 export function patternObserveOnly(mktId, tf, mode) {
   const v = patternValidationFor(mktId, tf, mode);
   return !v || v.verdict !== 'pass';
-}
-
-// 「近端胜率」旁的长期胜率：取离线回测测试段。没有回测或样本不足返回 null
-export function longRunWinRate(mktId, tf, mode) {
-  const v = patternValidationFor(mktId, tf, mode);
-  if (!v || v.winRate == null || !(v.n >= LONG_RUN_MIN_N)) return null;
-  const r = (v.avgR >= 0 ? '+' : '') + v.avgR.toFixed(2) + 'R';
-  return {
-    text: '长期 ' + Math.round(v.winRate * 100) + '%',
-    title: '长期胜率取自离线回测测试段（' + v.from + ' 至 ' + v.to + '，' + v.n + ' 笔，' + PATTERN_VALIDATION.generatedAt +
-      ' 生成），扣成本后每笔 ' + r + '。近端只有几笔到十几笔，偏离长期值很常见。',
-  };
 }
 
 function bjStamp(sec) {

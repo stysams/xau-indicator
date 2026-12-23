@@ -1,7 +1,7 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
 import { PATTERN_STATS_MIN_N, getH1Signal, getPatternPlan, normalizePatternMode } from '../indicators/pattern.js';
-import { h1SignalView, longRunWinRate, patternWording } from '../indicators/pattern-status.js';
+import { h1SignalView, patternWording } from '../indicators/pattern-status.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain } from '../net/loader.js';
@@ -24,7 +24,7 @@ function costText() {
   return parts.length ? parts.join(' + ') : '未计成本';
 }
 
-function renderStats(st, mode) {
+function renderStats(st) {
   const expectEl = $('patExpect');
   const winRateEl = $('patWinRate');
   const has = st && st.total > 0 && st.avgR != null;
@@ -42,17 +42,15 @@ function renderStats(st, mode) {
       '已扣成本（' + costText() + '）。± 为 95% 区间。少于 ' + PATTERN_STATS_MIN_N + ' 笔时区间太宽，不能据此比较档位或参数。';
   }
   if (winRateEl) {
-    const long = longRunWinRate(state.mkt, state.tf, mode);
-    const tail = long ? ' · ' + long.text : '';
     if (has) {
       const pct = Math.round(st.winRate * 100);
-      winRateEl.textContent = pct + '% (' + st.wins + '/' + st.total + ')' + tail;
+      winRateEl.textContent = pct + '% (' + st.wins + '/' + st.total + ')';
       winRateEl.className = 'pat-val num ' + (!st.enough ? 'is-muted' : (pct >= 55 ? 'is-up' : (pct < 45 ? 'is-dn' : 'is-amber')));
     } else {
-      winRateEl.textContent = '暂无已平' + tail;
+      winRateEl.textContent = '暂无已平';
       winRateEl.className = 'pat-val num is-muted';
     }
-    winRateEl.title = '扣成本后净盈利的笔数占比。只看胜率会忽略盈亏幅度，请以「近端期望」为准。' + (long ? '\n' + long.title : '');
+    winRateEl.title = '扣成本后净盈利的笔数占比。只看胜率会忽略盈亏幅度，请以「近端期望」为准。';
   }
 }
 
@@ -357,7 +355,7 @@ export function renderPatternPanel(klines, ticker) {
 
   renderShape(klines || state.klines || [], pack);
   renderH1Signal(ticker !== undefined ? ticker : state.ticker);
-  renderStats(pack.stats, curMode);
+  renderStats(pack.stats);
   renderVerdict(curMode);
   renderNowSignal();
 
