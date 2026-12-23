@@ -17,9 +17,35 @@ const path = require('path');
 const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 8787;
+const HOST = process.env.HOST || '127.0.0.1';
 const ROOT = path.resolve(__dirname);
 const { pageApiHost, parseJson } = require('./gate-api');
 const API_ALLOW = [/^\/api\/v4\/tradfi(\/|$)/, /^\/api\/v4\/futures(\/|$)/];
+const UPSTREAM_MAX_ACTIVE = 3;
+const UPSTREAM_SPACING_MS = 200;
+const RATE_COOLDOWN_MS = 8000;
+const CACHE_MAX = 256;
+const TF_CACHE_TTL_MS = {
+  '10s': 5000,
+  '1m': 15000,
+  '3m': 30000,
+  '5m': 30000,
+  '15m': 30000,
+  '30m': 60000,
+  '1h': 60000,
+  '4h': 60000,
+  '8h': 60000,
+  '1d': 60000,
+  '7d': 60000,
+};
+const apiCache = new Map();
+const apiInflight = new Map();
+const hostRetryAt = new Map();
+const queueWaiting = [];
+let queueActive = 0;
+let queueLastStart = 0;
+let queueTimer = 0;
+const scheduleTimer = typeof setTimeout === 'function' ? setTimeout : (fn) => { fn(); return 0; };
 const WS_HOST = 'fx-ws.gateio.ws';
 const WS_MAP = {
   '/ws/tradfi': '/v4/ws/tradfi',
@@ -43,6 +69,134 @@ function safePath(urlPath) {
   return resolved;
 }
 
+function cacheTtlMs(incoming) {
+  const tf = incoming.searchParams.get('kline_type') || incoming.searchParams.get('interval') || '';
+  return TF_CACHE_TTL_MS[tf] || 5000;
+}
+
+function cacheGet(key) {
+  const hit = apiCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    apiCache.delete(key);
+    return null;
+  }
+  return hit.body;
+}
+
+function cacheSet(key, body, ttlMs) {
+  if (!(ttlMs > 0)) return;
+  const now = Date.now();
+  if (apiCache.size >= CACHE_MAX && !apiCache.has(key)) {
+    for (const [k, v] of apiCache) {
+      if (v.expiresAt <= now) apiCache.delete(k);
+    }
+    if (apiCache.size >= CACHE_MAX) {
+      const oldest = apiCache.keys().next().value;
+      if (oldest !== undefined) apiCache.delete(oldest);
+    }
+  }
+  apiCache.set(key, { body, expiresAt: now + ttlMs });
+}
+
+function pumpUpstream() {
+  if (queueTimer || queueActive >= UPSTREAM_MAX_ACTIVE || !queueWaiting.length) return;
+  const wait = queueLastStart + UPSTREAM_SPACING_MS - Date.now();
+  if (wait > 0) {
+    queueTimer = scheduleTimer(() => { queueTimer = 0; pumpUpstream(); }, wait);
+    return;
+  }
+  queueActive += 1;
+  queueLastStart = Date.now();
+  queueWaiting.shift()();
+  pumpUpstream();
+}
+
+async function runQueuedUpstream(fn) {
+  await new Promise((resolve) => {
+    queueWaiting.push(resolve);
+    pumpUpstream();
+  });
+  try {
+    return await fn();
+  } finally {
+    queueActive -= 1;
+    pumpUpstream();
+  }
+}
+
+function fetchUpstream(apiHost, pathWithQuery, cacheKey, ttlMs) {
+  return runQueuedUpstream(() => new Promise((resolve) => {
+    const retryAt = hostRetryAt.get(apiHost) || 0;
+    const now = Date.now();
+    if (retryAt > now) {
+      const wait = Math.ceil((retryAt - now) / 1000);
+      resolve({
+        status: 429,
+        body: Buffer.from(JSON.stringify({ label: 'TOO_MANY_REQUESTS', message: '上游接口限流，请 ' + wait + ' 秒后重试' })),
+      });
+      return;
+    }
+
+    const up = https.get(
+      {
+        host: apiHost,
+        path: pathWithQuery,
+        headers: { Accept: 'application/json' },
+        timeout: 15000,
+      },
+      (upRes) => {
+        const chunks = [];
+        upRes.on('data', (c) => chunks.push(c));
+        upRes.on('end', () => {
+          const body = Buffer.concat(chunks);
+          const status = upRes.statusCode || 502;
+          if (status === 429) {
+            hostRetryAt.set(apiHost, Date.now() + RATE_COOLDOWN_MS);
+            try {
+              parseJson(body.toString('utf8'), apiHost);
+              resolve({ status: 429, body });
+            } catch (_) {
+              resolve({
+                status: 429,
+                body: Buffer.from(JSON.stringify({
+                  label: 'TOO_MANY_REQUESTS',
+                  message: '上游 ' + apiHost + ' 返回限流(429)，请 8 秒后重试',
+                })),
+              });
+            }
+            return;
+          }
+          let parsed;
+          try {
+            parsed = parseJson(body.toString('utf8'), apiHost);
+          } catch (err) {
+            resolve({
+              status: 502,
+              body: Buffer.from(JSON.stringify({ label: 'UPSTREAM', message: err.message })),
+            });
+            return;
+          }
+          if (status === 200 && !(parsed && !Array.isArray(parsed) && parsed.label)) {
+            cacheSet(cacheKey, body, ttlMs);
+          }
+          resolve({ status, body });
+        });
+      }
+    );
+    up.on('timeout', () => up.destroy(new Error('上游请求超时(15s)')));
+    up.on('error', (err) => {
+      resolve({
+        status: 502,
+        body: Buffer.from(JSON.stringify({
+          label: 'UPSTREAM',
+          message: err && err.message ? err.message : String(err),
+        })),
+      });
+    });
+  }));
+}
+
 function proxyApi(req, res) {
   const incoming = new URL(req.url, 'http://127.0.0.1');
   if (!API_ALLOW.some((re) => re.test(incoming.pathname))) {
@@ -58,40 +212,38 @@ function proxyApi(req, res) {
     return;
   }
 
-  const up = https.get(
-    {
-      host: apiHost,
-      path: incoming.pathname + incoming.search,
-      headers: { Accept: 'application/json' },
-      timeout: 15000,
-    },
-    (upRes) => {
-      const chunks = [];
-      upRes.on('data', (c) => chunks.push(c));
-      upRes.on('end', () => {
-        const body = Buffer.concat(chunks);
-        try {
-          parseJson(body.toString('utf8'), apiHost);
-        } catch (err) {
-          send(res, 502, JSON.stringify({ label: 'UPSTREAM', message: err.message }), 'application/json; charset=utf-8');
-          return;
-        }
-        res.writeHead(upRes.statusCode || 502, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(body);
-      });
-    }
-  );
-  up.on('timeout', () => up.destroy(new Error('上游请求超时(15s)')));
-  up.on('error', (err) => {
-    send(
-      res,
-      502,
-      JSON.stringify({ label: 'UPSTREAM', message: err && err.message ? err.message : String(err) }),
-      'application/json; charset=utf-8'
-    );
+  const pathWithQuery = incoming.pathname + incoming.search;
+  const cacheKey = apiHost + '|' + pathWithQuery;
+  const cached = cacheGet(cacheKey);
+  if (cached) {
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Proxy-Cache': 'HIT',
+    });
+    res.end(cached);
+    return;
+  }
+
+  let cacheTag = 'MISS';
+  let job = apiInflight.get(cacheKey);
+  if (job) {
+    cacheTag = 'COALESCED';
+  } else {
+    const ttlMs = cacheTtlMs(incoming);
+    job = fetchUpstream(apiHost, pathWithQuery, cacheKey, ttlMs).finally(() => {
+      if (apiInflight.get(cacheKey) === job) apiInflight.delete(cacheKey);
+    });
+    apiInflight.set(cacheKey, job);
+  }
+
+  job.then((out) => {
+    res.writeHead(out.status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Proxy-Cache': cacheTag,
+    });
+    res.end(out.body);
   });
 }
 
@@ -340,6 +492,6 @@ server.on('upgrade', (req, socket, head) => {
   proxyWs(req, socket, head, wsPath);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  process.stderr.write('分钟台  http://127.0.0.1:' + PORT + '\n');
+server.listen(PORT, HOST, () => {
+  process.stderr.write('分钟台  http://' + HOST + ':' + PORT + '\n');
 });

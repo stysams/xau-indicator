@@ -4,7 +4,7 @@ import { barsForChart, liveEndFor } from '../net/rest.js';
 import { clearUsidx, loadUsidx } from '../net/usidx.js';
 import { connectWs, disconnectWs } from '../net/ws.js';
 import { $, MARKETS, MIN_BARS, MKT_KEY, PAD, W, mkt, state } from '../state.js';
-import { loadFast } from '../trade/fast.js';
+import { fastNeeded, loadFast } from '../trade/fast.js';
 import { loadSim, refreshSimUi, saveSim } from '../trade/sim.js';
 import { renderAiPanel } from './ai-panel.js';
 import { syncManualSrUi } from './indicator-menu.js';
@@ -76,6 +76,8 @@ export function switchMarket(id) {
   state.reqId += 1;
   state.inflight = false;
   state.wsDirectFailed = false;
+  state.wsDirectRetryAt = 0;
+  state.restRoute = '';
   state.backoff = 1000;
   state.mkt = id;
   try { localStorage.setItem(MKT_KEY, id); } catch (e) {}
@@ -96,7 +98,7 @@ export function switchMarket(id) {
   if ($('lastPx')) $('lastPx').textContent = '--';
   loadMain();
   loadMtf();
-  loadFast();
+  if (fastNeeded()) loadFast();
   if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) drawChart(barsForChart(), state.ticker, state.hover); });
   if (!state.paused) connectWs();
 }

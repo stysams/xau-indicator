@@ -83,5 +83,136 @@ async function check(entry, host, mode, selected, futures = false) {
       await check('serve.js', 'custom.example.com', mode, selected, true);
     }
   }
-  console.log('PASS Gate REST configuration, proxy/MCP requests and upstream errors');
+
+  // 2) serve.js: HOST 环境变量、Singleflight 合并、TTL 缓存、全局 <= 3 并发队列、HTML 429 透传与冷却
+  {
+    let handler, listenedHost;
+    let upstreamCount = 0;
+    let live = 0;
+    let peak = 0;
+    let nextMode = 'json';
+    let delayMs = 40;
+    const dependencies = {
+      './gate-api': config(),
+      https: {
+        get(opts, callback) {
+          upstreamCount += 1;
+          live += 1;
+          peak = Math.max(peak, live);
+          const req = new EventEmitter();
+          req.destroy = (err) => req.emit('error', err);
+          setTimeout(() => {
+            live -= 1;
+            const res = new EventEmitter();
+            res.statusCode = nextMode === 'html429' ? 429 : 200;
+            callback(res);
+            res.emit('data', Buffer.from(nextMode === 'html429' ? '<html>Too Many Requests</html>' : JSON.stringify({ path: opts.path })));
+            res.emit('end');
+          }, delayMs);
+          return req;
+        },
+      },
+      http: {
+        createServer(fn) {
+          handler = fn;
+          return { on() {}, listen(_port, host, cb) { listenedHost = host; if (cb) cb(); } };
+        },
+      },
+    };
+    const context = {
+      require: (name) => dependencies[name] || require(name),
+      __dirname: root, Buffer, URL, setTimeout, clearTimeout,
+      process: { env: { HOST: '0.0.0.0' }, stderr: { write() {} } },
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'serve.js'), 'utf8'), context);
+    assert.equal(listenedHost, '0.0.0.0', '支持 HOST 环境变量绑定多机地址');
+
+    function callServe(url) {
+      return new Promise((resolve) => {
+        let status, headers;
+        handler({ method: 'GET', url, headers: {} }, {
+          writeHead(s, h) { status = s; headers = h || {}; },
+          end(body) { resolve({ status, headers, body: JSON.parse(body.toString()) }); },
+        });
+      });
+    }
+
+    // 2a) Singleflight: 10 个并发同 URL 请求只触发 1 次上游 https.get
+    const sameUrl = '/api/v4/tradfi/symbols/XAUUSD/klines?kline_type=1m&limit=240';
+    const burst = await Promise.all(Array.from({ length: 10 }, () => callServe(sameUrl)));
+    assert.equal(upstreamCount, 1, '10 并发相同请求合并为 1 次上游调用');
+    assert.equal(burst.filter((r) => r.headers['X-Proxy-Cache'] === 'MISS').length, 1);
+    assert.equal(burst.filter((r) => r.headers['X-Proxy-Cache'] === 'COALESCED').length, 9);
+    assert.ok(burst.every((r) => r.status === 200 && r.body.path === sameUrl));
+
+    // 2b) TTL 缓存命中: 再次请求不触发上游调用
+    const hit = await callServe(sameUrl);
+    assert.equal(upstreamCount, 1, 'TTL 内再次请求直接命中缓存');
+    assert.equal(hit.status, 200);
+    assert.equal(hit.headers['X-Proxy-Cache'], 'HIT');
+
+    // 2c) 全局并发队列上限 <= 3
+    delayMs = 260;
+    peak = 0;
+    const distinctUrls = ['1m', '3m', '5m', '15m', '1h', '4h'].map((tf) => '/api/v4/tradfi/symbols/XAUUSD/klines?kline_type=' + tf + '&limit=180');
+    const results = await Promise.all(distinctUrls.map(callServe));
+    assert.ok(results.every((r) => r.status === 200), '不同周期均成功返回');
+    assert.ok(peak <= 3 && peak >= 2, 'serve.js 全局并发上限控制在 <= 3，实测 peak=' + peak);
+
+    // 2d) 上游 HTML 429 原样保留 429 状态码，且冷却期内直接拦截不再打上游
+    delayMs = 10;
+    nextMode = 'html429';
+    const before429 = upstreamCount;
+    const r429 = await callServe('/api/v4/tradfi/symbols/USIDX/klines?kline_type=1m&limit=10');
+    assert.equal(r429.status, 429, '非 JSON 的 429 不应被改写成 502');
+    assert.equal(r429.body.label, 'TOO_MANY_REQUESTS');
+    assert.equal(upstreamCount, before429 + 1);
+    const rCool = await callServe('/api/v4/tradfi/symbols/USIDX/klines?kline_type=5m&limit=10');
+    assert.equal(rCool.status, 429, '服务端 429 冷却期内直接返回 429');
+    assert.equal(upstreamCount, before429 + 1, '冷却期内不再向上游发请求');
+  }
+
+  // 3) server.js (MCP): 并发 tools/call 受限在 <= 2 并发
+  {
+    let onLine;
+    let live = 0;
+    let peak = 0;
+    let responses = 0;
+    const dependencies = {
+      './gate-api': config(),
+      https: {
+        get(_opts, callback) {
+          live += 1;
+          peak = Math.max(peak, live);
+          const req = new EventEmitter();
+          req.destroy = (err) => req.emit('error', err);
+          setTimeout(() => {
+            live -= 1;
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            callback(res);
+            res.emit('data', Buffer.from('{"ok":true}'));
+            res.emit('end');
+          }, 260);
+          return req;
+        },
+      },
+      readline: { createInterface() { return { on(_ev, fn) { onLine = fn; } }; } },
+    };
+    const context = {
+      require: (name) => dependencies[name] || require(name),
+      __dirname: root, Buffer, URL, setTimeout, clearTimeout,
+      process: { env: {}, stdin: {}, stderr: { write() {} }, stdout: { write() { responses += 1; } } },
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'server.js'), 'utf8'), context);
+    await Promise.all([1, 2, 3, 4, 5].map((id) => onLine(JSON.stringify({
+      id,
+      method: 'tools/call',
+      params: { name: 'gate_cfd_get_klines', arguments: { symbol: 'XAUUSD', kline_type: '1m', limit: 10 } },
+    }))));
+    assert.equal(responses, 5, 'MCP 5 次并发调用全部完成');
+    assert.ok(peak <= 2 && peak >= 1, 'MCP 并发上限控制在 <= 2，实测 peak=' + peak);
+  }
+
+  console.log('PASS Gate REST configuration, proxy/MCP requests, cache, singleflight and rate limits');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

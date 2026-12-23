@@ -15,7 +15,7 @@ globalThis.fetch = async (url) => {
   if (fail) return { ok: false, status: 500, json: async () => ({ label: 'ERR' }) };
   const q = new URL(url, 'http://x').searchParams;
   const n = Number(q.get('limit'));
-  const span = { '1m': 60, '1h': 3600, '10s': 10 }[q.get('kline_type')];
+  const span = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '10s': 10 }[q.get('kline_type')];
   const end = Math.floor(NOW / span) * span;
   const list = Array.from({ length: n }, (_, i) => ({ t: String(end - (n - 1 - i) * span), o: '1', h: '2', l: '0.5', c: '1.5' }));
   return { ok: true, status: 200, json: async () => ({ data: { list } }) };
@@ -74,13 +74,35 @@ assert(threw && !barsReady('1m', 180) && (await ensureBars('1m', 180)).length ==
 // 6) 请求途中切换品种，旧品种的数据不能写进来
 reset();
 hold = true;
+release = null;
 const old = ensureBars('1m', 180);
+while (!release) await new Promise((r) => setTimeout(r, 10));
+hold = false;
 state.reqId += 1;
 state.mkt = 'btc';
-hold = false;
-while (!release) await new Promise((r) => setTimeout(r, 10));
 release();
 assert((await old) === null && !state.mtf['1m'], '切换品种后丢弃旧响应');
+
+// 6b) 排队中切换品种，未发出的旧品种请求直接跳过，不占用 API 额度
+reset();
+const queuedUrlsBefore = urls.length;
+const p1 = ensureBars('1m', 180);
+const p2 = ensureBars('5m', 180);
+const p3 = ensureBars('15m', 180);
+state.reqId += 1;
+const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+assert(r1 === null && r2 === null && r3 === null, '切品种后排队中请求全部返回 null');
+assert(urls.length === queuedUrlsBefore, '排队中的旧品种请求直接跳过，不再发出 fetch');
+
+// 6c) 休市期间刚拉完历史（拉取时该根已收盘），15 秒内重连不重复标记过期；超过 15 秒才标记
+reset();
+await ensureBars('1m', 180);
+state.mtf['1m'][state.mtf['1m'].length - 1].t = Math.floor((Date.now() - 3600 * 1000) / 1000);
+state.barMeta['1m'].at = Date.now();
+markStaleBars(state.barMeta['1m'].at + 500);
+assert(barsReady('1m', 180), '休市刚拉完 15 秒内不重复标过期');
+markStaleBars(state.barMeta['1m'].at + 16000);
+assert(!barsReady('1m', 180), '超过 15 秒后休市数据允许重新检查');
 
 // 7) 黄金 10 秒线没有推送，不进仓库，也不会被判为已衔接
 reset();

@@ -24,8 +24,8 @@ import { barsForChart, parseKlines, parseStreamName, parseTicker } from './net/r
 import { clearUsidx, loadUsidx, usidxDue } from './net/usidx.js';
 import { checkWsAlive, connectWs, startPing, stopPing } from './net/ws.js';
 import { bindApiSource } from './net/source.js';
-import { $, H, LIVE_ANCHOR, PAD, W, mkt, state } from './state.js';
-import { evalFastSetup, loadFast, refresh10sTail, spreadTooWide, stepFastTrade } from './trade/fast.js';
+import { $, FAST_LIMIT, H, LIVE_ANCHOR, PAD, W, mkt, state } from './state.js';
+import { evalFastSetup, fastNeeded, loadFast, refresh10sTail, spreadTooWide, stepFastTrade } from './trade/fast.js';
 import { bindSimUi, loadSim, renderSimLiveBtn, simLastPrice, tickSimTrade } from './trade/sim.js';
 import { bindAiPanel, clearAiLevelsFromChart, drawAiLevelsOnChart, loadAiState, renderAiPanel } from './ui/ai-panel.js';
 import { bindBiasPane } from './ui/bias-pane.js';
@@ -131,6 +131,9 @@ document.querySelectorAll('[data-ind]').forEach((b) => {
       state.ind.boll2 = true;
     }
     refreshAfterInd(key);
+    if (key === 'fast' && state.ind.fast && !state.fastReplay && state.fast.length < FAST_LIMIT) {
+      loadFast();
+    }
     if (key === 'usidx') {
       if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
       else {
@@ -447,7 +450,7 @@ document.querySelectorAll('[data-mkt]').forEach((b) => {
   b.addEventListener('click', () => switchMarket(b.dataset.mkt));
 });
 
-$('btnRefresh').addEventListener('click', () => { loadMain(true); loadMtf(true); loadFast(); });
+$('btnRefresh').addEventListener('click', () => { loadMain(true); loadMtf(true); if (fastNeeded()) loadFast(); });
 $('btnPause').addEventListener('click', () => {
   state.paused = !state.paused;
   $('btnPause').setAttribute('aria-pressed', String(state.paused));
@@ -629,7 +632,7 @@ document.addEventListener('keydown', (e) => {
   const dlg = $('simDlg');
   if (dlg && dlg.open) return;
   if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
-  if (e.key === 'r' || e.key === 'R') { e.preventDefault(); loadMain(true); loadMtf(true); loadFast(); }
+  if (e.key === 'r' || e.key === 'R') { e.preventDefault(); loadMain(true); loadMtf(true); if (fastNeeded()) loadFast(); }
   if (e.key === ' ') {
     if (e.target && /input|button|summary|textarea/i.test(e.target.tagName)) return;
     e.preventDefault();
@@ -673,6 +676,8 @@ function refreshAfterLayout() {
   renderHeavy(klines);
   renderFastPanel();
   renderPatternPanel(klines, state.ticker);
+  if (fastNeeded() && !state.fastReplay && state.fast.length < 40) loadFast();
+  if (state.ind.usidx && !state.usidxBars.length) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
 }
 
 bindLayoutPreset(refreshAfterLayout);
@@ -862,7 +867,7 @@ window.__goldTest = {
 syncMarketChrome();
 loadMain();
 loadMtf();
-loadFast();
+if (fastNeeded()) loadFast();
 if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
 connectWs();
 // 推送在线时，下面的检查大多不发请求：K 线首次拉取后由推送续上，报价字段由 K 线推导。

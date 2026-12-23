@@ -9,6 +9,7 @@ const MAX_BARS = 480;
 const POLL_MS = 60000;
 // 美元指数清淡时会缺分钟，断档补拉不能太勤
 const RESYNC_GAP_MS = 300000;
+const FRESH_REST_MS = 15000;
 
 const usidxTf = () => (state.tf === '10s' ? '1m' : state.tf);
 const usidxCount = () => Math.min(state.limit, MAX_BARS);
@@ -59,8 +60,11 @@ export async function loadUsidx() {
   let ok = false;
   state.usidxInflight = true;
   try {
-    const bars = parseKlines(await getJson(usidxKlineUrl(tf, count)));
-    if (!state.ind.usidx || reqId !== state.usidxReqId) return false;
+    const raw = await getJson(usidxKlineUrl(tf, count), {
+      isStale: () => !state.ind.usidx || reqId !== state.usidxReqId,
+    });
+    if (!raw || !state.ind.usidx || reqId !== state.usidxReqId) return false;
+    const bars = parseKlines(raw);
     if (tf === usidxTf()) {
       state.usidxBars = bars;
       state.usidxMeta = { tf: tf, asked: count, synced: true, at: Date.now() };
@@ -96,9 +100,14 @@ export function pushUsidxBar(tf, bar) {
   return true;
 }
 
-// 推送重新连上：跨过收盘的那根可能不完整，标记后补拉
+// 推送重新连上：跨过收盘的那根可能不完整，标记后补拉；休市刚拉完 15 秒内不重复重拉
 export function markStaleUsidx(nowMs) {
   const m = state.usidxMeta;
+  if (!m) return;
   const last = state.usidxBars[state.usidxBars.length - 1];
-  if (m && (!last || last.t * 1000 + tfSpanMs(m.tf) <= nowMs)) m.synced = false;
+  if (!last) { m.synced = false; return; }
+  const barCloseMs = last.t * 1000 + tfSpanMs(m.tf);
+  if (barCloseMs <= nowMs && (barCloseMs > (m.at || 0) || nowMs - (m.at || 0) >= FRESH_REST_MS)) {
+    m.synced = false;
+  }
 }

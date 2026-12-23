@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "XAU 分钟台 - 本机 IP 直连 Gate 行情",
+  "version": "1.0.0",
+  "description": "让分钟台通过访问者本机公网 IP 直连 Gate.io 公共行情 REST，避免多台电脑共用服务器 6 并发限流",
+  "host_permissions": [
+    "https://api.gateio.ws/*",
+    "https://www.gatenode.cash/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ]
+}

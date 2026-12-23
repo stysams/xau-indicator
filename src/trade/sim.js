@@ -3,7 +3,7 @@ import { atrFallback, fmtHms, n, px } from '../core/format.js';
 import { atr } from '../core/math.js';
 import { judge } from '../judge/judge.js';
 import { $, SIM_AUTO_DEFAULTS, SIM_HIST_MAX, mkt, simKey, state } from '../state.js';
-import { clampFastDist, closeFastTrade, entryMarkPrice, fastBounds, markPrice, simSourceLabel, spreadOf } from './fast.js';
+import { clampFastDist, closeFastTrade, entryMarkPrice, fastBounds, loadFast, markPrice, simSourceLabel, spreadOf } from './fast.js';
 import { saveInd, syncIndButtons } from '../ui/indicator-menu.js';
 import { scheduleChart } from '../view/panels.js';
 import { renderFastPanel } from '../view/trade-overlay.js';
@@ -785,6 +785,7 @@ export function bindSimUi() {
         syncIndButtons();
         renderFastPanel();
       }
+      if (state.simAuto && !state.fastReplay && state.fast.length < 40) loadFast();
       saveSim();
       syncSimAutoUi();
       renderSimLiveBtn();

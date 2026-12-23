@@ -5,6 +5,7 @@ import { getJson, klineUrl, parseKlines, upsertBar } from './rest.js';
 // K 线仓库：每个周期只向接口要一次历史，之后由推送续上。主图、多周期、AI、报价推导都从这里取。
 // 数据仍放在 state.mtf[tf]；state.barMeta[tf] 记录 { asked 已请求的根数, synced 历史与推送是否衔接, at 上次请求时刻 }
 const RESYNC_GAP_MS = 60000;
+const FRESH_REST_MS = 15000;
 const inflight = new Map();
 
 // 已有足够历史、且推送没有断档时为真，此时不需要再请求接口。
@@ -27,8 +28,8 @@ export function ensureBars(tf, count, force) {
   const key = reqId + ':' + tf;
   const running = inflight.get(key);
   if (running && running.want >= want) return running.job;
-  const job = getJson(klineUrl(tf, want)).then((raw) => {
-    if (reqId !== state.reqId) return null;
+  const job = getJson(klineUrl(tf, want), { isStale: () => reqId !== state.reqId }).then((raw) => {
+    if (reqId !== state.reqId || !raw) return null;
     const bars = parseKlines(raw);
     // 10 秒线由快单模块维护，不进仓库
     if (!bars.length || tf === '10s') return bars;
@@ -58,11 +59,16 @@ export function pushBar(tf, bar) {
 }
 
 // 推送重新连上时调用：断线期间跨过收盘的周期，上一根可能不完整，需要重拉；
-// 仍停在同一根的周期不用，推送每次都带整根的开高低收
+// 仍停在同一根的周期不用；休市期间刚从 REST 拉完历史（且拉取前该根就已收盘）15 秒内也不重复重拉
 export function markStaleBars(nowMs) {
   Object.keys(state.barMeta).forEach((tf) => {
+    const m = state.barMeta[tf];
     const list = state.mtf[tf] || [];
     const last = list[list.length - 1];
-    if (!last || last.t * 1000 + tfSpanMs(tf) <= nowMs) state.barMeta[tf].synced = false;
+    if (!last) { m.synced = false; return; }
+    const barCloseMs = last.t * 1000 + tfSpanMs(tf);
+    if (barCloseMs <= nowMs && (barCloseMs > (m.at || 0) || nowMs - (m.at || 0) >= FRESH_REST_MS)) {
+      m.synced = false;
+    }
   });
 }

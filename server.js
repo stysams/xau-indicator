@@ -87,25 +87,55 @@ const TOOLS = [
   },
 ];
 
-function httpGetJson(path) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(
-      { host: API_HOST, path, headers: { Accept: 'application/json' }, timeout: 15000 },
-      (res) => {
-        let data = '';
-        res.on('data', (c) => (data += c));
-        res.on('end', () => {
-          try {
-            resolve(parseJson(data));
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }
-    );
-    req.on('timeout', () => req.destroy(new Error('上游请求超时(15s)')));
-    req.on('error', reject);
+const MCP_MAX_ACTIVE = 2;
+const MCP_SPACING_MS = 200;
+const mcpWaiting = [];
+let mcpActive = 0;
+let mcpLastStart = 0;
+let mcpTimer = 0;
+const scheduleTimer = typeof setTimeout === 'function' ? setTimeout : (fn) => { fn(); return 0; };
+
+function pumpMcp() {
+  if (mcpTimer || mcpActive >= MCP_MAX_ACTIVE || !mcpWaiting.length) return;
+  const wait = mcpLastStart + MCP_SPACING_MS - Date.now();
+  if (wait > 0) {
+    mcpTimer = scheduleTimer(() => { mcpTimer = 0; pumpMcp(); }, wait);
+    return;
+  }
+  mcpActive += 1;
+  mcpLastStart = Date.now();
+  mcpWaiting.shift()();
+  pumpMcp();
+}
+
+async function httpGetJson(path) {
+  await new Promise((resolve) => {
+    mcpWaiting.push(resolve);
+    pumpMcp();
   });
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = https.get(
+        { host: API_HOST, path, headers: { Accept: 'application/json' }, timeout: 15000 },
+        (res) => {
+          let data = '';
+          res.on('data', (c) => (data += c));
+          res.on('end', () => {
+            try {
+              resolve(parseJson(data));
+            } catch (e) {
+              reject(e);
+            }
+          });
+        }
+      );
+      req.on('timeout', () => req.destroy(new Error('上游请求超时(15s)')));
+      req.on('error', reject);
+    });
+  } finally {
+    mcpActive -= 1;
+    pumpMcp();
+  }
 }
 
 async function callTool(name, args) {

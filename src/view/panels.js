@@ -26,6 +26,24 @@ export const QUOTE_MTF_TFS = [
   { id: '1d', name: '1日' },
 ];
 
+export function routeLabel() {
+  if (state.restRoute === 'direct' || state.restRoute === 'bridge') return '本机IP';
+  if (state.restRoute === 'proxy') return '服务代理';
+  return '';
+}
+
+export function routeTooltip() {
+  const wsTxt = state.wsOk
+    ? (state.wsRoute === 'proxy' ? '服务转发' : '本机直连')
+    : (state.paused ? '已暂停' : '未连接');
+  const restTxt = state.restRoute === 'direct'
+    ? '浏览器直连（本机IP）'
+    : (state.restRoute === 'bridge'
+      ? '扩展/油猴直连（本机IP）'
+      : (state.restRoute === 'proxy' ? '服务端代理缓存' : '等待请求'));
+  return 'WS: ' + wsTxt + ' · REST: ' + restTxt;
+}
+
 export function liveLabel() {
   if (state.paused) return '已暂停';
   if (state.wsOk) return '实时推送';
@@ -357,8 +375,10 @@ export function renderQuote() {
     ? (open ? '交易中' : (t.status === 'closed' ? '已收盘' : (t.status || '未知')))
     : '永续 24h') + (state.wsOk && !state.paused ? ' · 实时' : '');
   $('sessChip').className = 'chip ' + (open ? 'open' : 'closed');
+  $('sessChip').title = routeTooltip();
   $('liveDot').className = 'live' + ((open || state.wsOk) && !state.paused ? ' on' : '');
-  $('lastSub').textContent = mkt().symbol + ' · ' + liveLabel();
+  const rLab = routeLabel();
+  $('lastSub').textContent = mkt().symbol + ' · ' + liveLabel() + (rLab ? (' · ' + rLab) : '');
   if (t.last != null) tickSimTrade(t.last);
   if (state.ind.pattern) renderPatternPanel(barsForChart(), t);
 }

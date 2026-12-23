@@ -12,6 +12,20 @@ export function readApiSource() {
 // Capture per page so other tabs cannot change the source of in-flight loads.
 const source = readApiSource();
 
+export function selectedApiSource() {
+  return source;
+}
+
+// 永续 REST 支持浏览器 CORS（api.gateio.ws 返回 ACAO: *）；选择备用域名时仍走代理/桥接
+export function directFuturesHost() {
+  return source === 'default' || source === 'api.gateio.ws' ? 'api.gateio.ws' : null;
+}
+
+// 客户端免 CORS 桥接（油猴脚本 / 扩展）目标主机
+export function bridgeApiHost() {
+  return source === 'default' ? 'api.gateio.ws' : source;
+}
+
 export function apiSourceHeaders() {
   return source === 'default' ? {} : { 'X-Gate-API-Host': source };
 }

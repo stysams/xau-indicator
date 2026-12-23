@@ -75,15 +75,20 @@ export function applyTickBar(price) {
   tickSimTrade(price);
 }
 
+// 仅在开单面板开启、主图为 10 秒、开启自动开单或有快单持仓时才需要请求 10 秒 K 线
+export function fastNeeded() {
+  return !!(state.ind.fast || state.tf === '10s' || state.simAuto || (state.fastTrade && state.fastTrade.status === 'open'));
+}
+
 // 用接口的 10 秒 K 线校准最近几分钟。永续有 10 秒推送，在线时不需要；
-// 黄金的 10 秒线由报价合成，每分钟校准一次
+// 黄金的 10 秒线由报价合成，仅在需要时每分钟校准一次
 export async function refresh10sTail() {
-  if (state.inflight || state.paused) return;
+  if (!fastNeeded() || state.inflight || state.paused) return;
   if (state.wsOk && streamTfs().indexOf('10s') >= 0) return;
   try {
     const reqId = state.reqId;
-    const kl = await getJson(klineUrl('10s', 30));
-    if (reqId !== state.reqId) return;
+    const kl = await getJson(klineUrl('10s', 30), { isStale: () => reqId !== state.reqId });
+    if (!kl || reqId !== state.reqId) return;
     const bars = parseKlines(kl);
     const bucket = bucket10(Date.now());
     let added = false;

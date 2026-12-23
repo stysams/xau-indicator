@@ -34,9 +34,10 @@ node serve.js
 
 服务只监听 `127.0.0.1:8787`。默认首页是 `gold-minute.html`。不要用 `file://` 直接打开页面：浏览器没有 CORS，无法直连 Gate.io REST。
 
-可用环境变量改端口：
+可用环境变量改监听地址与端口（多机访问时可设 `HOST=0.0.0.0`）：
 
 ```bash
+set HOST=0.0.0.0
 set PORT=8787
 node serve.js
 ```
@@ -225,7 +226,15 @@ GATE_API_HOST=www.gatenode.cash node serve.js
 
 黄金 K 线没有成交量。永续 K 线有量，主图仍按价格结构画，没有另开量能副图。
 
-页面优先直连 Gate.io WebSocket；连不上时再走本机 `/ws/tradfi` 或 `/ws/futures` 转发。
+页面优先直连 Gate.io WebSocket；连不上时再走本机 `/ws/tradfi` 或 `/ws/futures` 转发（5 分钟后重连会自动再尝试直连）。
+
+### 多台不同公网 IP 电脑访问
+
+- **ETH / BTC 永续 REST**：浏览器原生直连 `https://api.gateio.ws/api/v4/futures/*`（走每台电脑自己的公网 IP，不经过服务器；异常时自动回退服务端代理）。
+- **黄金 / USIDX（TradFi）REST**：Gate.io 未给 TradFi 接口返回 CORS 头，提供两种可选的客户端免 CORS 桥接，装好后同样 100% 走访问者自己的公网 IP（页面顶栏悬停状态与价格下方会显示 `本机IP`）：
+  1. **油猴脚本**：安装 Tampermonkey / Violentmonkey 后，直接访问 `http://<服务地址>/tools/gate-direct.user.js` 导入。
+  2. **Chrome / Edge 扩展**：打开扩展管理页开启「开发者模式」，点击「加载已解压的扩展程序」选择仓库内 `tools/gate-direct-ext/` 目录。
+- **未装插件兜底**：`serve.js` 内置同请求并发合并（Singleflight）、分周期内存缓存（`10s` 5s / `1m` 15s / `3m–15m` 30s / `1h–1d` 60s）与全局上游并发队列（上限 3 并发），并原样透传 429 限流，多机同时访问也不会打满 6 并发。
 
 ## MCP 服务器
 

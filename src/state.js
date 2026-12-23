@@ -97,6 +97,9 @@ export const state = {
   // 本次连接是否已收到报价推送
   tickerLive: false,
   wsDirectFailed: false,
+  wsDirectRetryAt: 0,
+  wsRoute: '',
+  restRoute: '',
   backoff: 1000,
   reconn: 0,
   pingTimer: 0,

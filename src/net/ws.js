@@ -101,11 +101,15 @@ export function onWs(msg) {
   }
 }
 
+const WS_DIRECT_RETRY_MS = 5 * 60 * 1000;
+
 export function wsUrl() {
   const direct = mkt().kind === 'perp'
     ? 'wss://fx-ws.gateio.ws/v4/ws/usdt'
     : 'wss://fx-ws.gateio.ws/v4/ws/tradfi';
-  if (!state.wsDirectFailed) return direct;
+  if (!state.wsDirectFailed || (state.wsDirectRetryAt && Date.now() >= state.wsDirectRetryAt)) {
+    return direct;
+  }
   const path = mkt().kind === 'perp' ? '/ws/futures' : '/ws/tradfi';
   return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path;
 }
@@ -166,6 +170,7 @@ export function disconnectWs() {
     state.ws = null;
   }
   state.wsOk = false;
+  state.wsRoute = '';
   state.tickerLive = false;
 }
 
@@ -185,8 +190,10 @@ export function connectWs() {
     try { state.ws.onclose = null; state.ws.close(); } catch (e) {}
     state.ws = null;
   }
+  const url = wsUrl();
+  const isDirect = url.startsWith('wss://fx-ws.gateio.ws/');
   let ws;
-  try { ws = new WebSocket(wsUrl()); }
+  try { ws = new WebSocket(url); }
   catch (e) { scheduleReconnect(); return; }
   state.ws = ws;
   // 旧连接的 close 事件会晚到，只处理当前这条连接，否则切换品种后会反复重连
@@ -194,6 +201,11 @@ export function connectWs() {
     if (!state.wsWanted || state.ws !== ws) return;
     const now = Date.now();
     state.wsOk = true;
+    state.wsRoute = isDirect ? 'direct' : 'proxy';
+    if (isDirect) {
+      state.wsDirectFailed = false;
+      state.wsDirectRetryAt = 0;
+    }
     state.wsMsgAt = now;
     state.tickerLive = false;
     state.backoff = 1000;
@@ -218,8 +230,12 @@ export function connectWs() {
     if (!state.wsWanted || state.ws !== ws) return;
     const opened = state.wsOk;
     state.wsOk = false;
+    state.wsRoute = '';
     state.tickerLive = false;
-    if (!opened && !state.wsDirectFailed) state.wsDirectFailed = true;
+    if (!opened && isDirect) {
+      state.wsDirectFailed = true;
+      state.wsDirectRetryAt = Date.now() + WS_DIRECT_RETRY_MS;
+    }
     stopPing();
     renderQuote();
     scheduleReconnect();
