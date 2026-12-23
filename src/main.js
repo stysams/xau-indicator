@@ -629,8 +629,7 @@ $('btnZoomReset').addEventListener('click', () => {
 });
 
 document.addEventListener('keydown', (e) => {
-  const dlg = $('simDlg');
-  if (dlg && dlg.open) return;
+  if (document.querySelector('dialog[open]')) return;
   if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
   if (e.key === 'r' || e.key === 'R') { e.preventDefault(); loadMain(true); loadMtf(true); if (fastNeeded()) loadFast(); }
   if (e.key === ' ') {

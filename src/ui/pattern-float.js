@@ -133,6 +133,7 @@ function renderVerdict(mode) {
 }
 import { drawChart } from '../view/chart.js';
 import { refreshAfterInd, saveInd } from './indicator-menu.js';
+import { bindNowSignal, renderNowSignal } from './pattern-now.js';
 
 export const PATTERN_POS_KEY = 'gold-minute-pattern-pos';
 
@@ -358,6 +359,7 @@ export function renderPatternPanel(klines, ticker) {
   renderH1Signal(ticker !== undefined ? ticker : state.ticker);
   renderStats(pack.stats, curMode);
   renderVerdict(curMode);
+  renderNowSignal();
 
   if (pnlEl) {
     if (active && pack.pnlPct != null && pack.pnlPts != null) {
@@ -460,6 +462,8 @@ export function bindPatternFloat() {
       renderPatternPanel(barsForChart(), state.ticker);
     });
   }
+
+  bindNowSignal();
 
   document.querySelectorAll('button[data-pattern-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
