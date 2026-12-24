@@ -121,6 +121,7 @@ document.querySelectorAll('[data-n]').forEach((b) => {
     document.querySelectorAll('[data-n]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     resetZoom();
     loadMain();
+    loadMtf();
     if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
   });
 });
@@ -132,6 +133,7 @@ document.querySelectorAll('[data-ind]').forEach((b) => {
       state.ind.boll2 = true;
     }
     refreshAfterInd(key);
+    if (key === 'pattern' && state.ind.pattern) loadMtf();
     if (key === 'fast' && state.ind.fast && !state.fastReplay && state.fast.length < FAST_LIMIT) {
       loadFast();
     }

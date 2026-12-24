@@ -1,6 +1,6 @@
 // 「仅观察」标记：只有回测判为通过的组合才按开单信号显示
 import { getPatternPlan } from '../src/indicators/pattern.js';
-import { costLimitView, h1SignalView, patternObserveOnly, patternWording } from '../src/indicators/pattern-status.js';
+import { costLimitView, patternObserveOnly, patternWording } from '../src/indicators/pattern-status.js';
 import { PATTERN_VALIDATION } from '../src/indicators/pattern-validation.js';
 import { state } from '../src/state.js';
 import { assert } from './_lib/assert.mjs';
@@ -82,27 +82,5 @@ assert(patternWording('做多 · 开 3600.00', true) === '偏多 · 参考 3600.
 assert(patternWording('已触TP1 · 持有', true) === '已触TP1 · 跟踪', '仅观察不写持有');
 assert(patternWording('做多 · 开 3600.00', false) === '做多 · 开 3600.00', '通过的组合保持原措辞');
 assert(patternWording(null, true) === '', '空值返回空串');
-
-// 1 小时信号的文字
-{
-  const active = {
-    dir: -1, t: Date.UTC(2026, 11, 22, 6) / 1000, entry: 3592.95, sl: 3613.58, tp1: 3582.63, tp2: 3545.5,
-    hitTp1: false, breakeven: false, status: 'open', pattern: { name: '看跌吞没' },
-  };
-  const v = h1SignalView({ ok: true, observeOnly: false, active });
-  assert(v.dir === -1 && v.head === '空头 · 看跌吞没', '通过检验时按方向显示：' + v.head);
-  assert(v.when === '12-22 15:00', '时间取 1 小时 K 收盘的北京时间：' + v.when);
-  assert(v.levels.entry === '3592.95' && v.levels.sl === '3613.58' && v.levels.tp1 === '3582.63' && v.levels.tp2 === '3545.50', '四个价位');
-  const be = h1SignalView({ ok: true, observeOnly: false, active: { ...active, hitTp1: true, breakeven: true, sl: 3592.21 } });
-  assert(be.head.endsWith('已触 TP1') && be.levels.sl === '3592.21（保本）', '触 TP1 后标明保本');
-  assert(h1SignalView({ ok: true, observeOnly: true, active }).head === '仅观察 · 偏空 · 看跌吞没', '未通过检验时只标仅观察');
-  const out = (status) => h1SignalView({ ok: true, observeOnly: false, active, liveActive: { ...active, status } });
-  assert(out('be').head === '空头已保本离场 · 等待新信号' && out('be').dir === 0 && out('be').levels === null, '盘中已离场时不再显示成持仓');
-  assert(out('sl').head.startsWith('空头已止损') && out('tp2').head.startsWith('空头已达 TP2'), '盘中止损与 TP2');
-  const idle = h1SignalView({ ok: true, observeOnly: false, active: null, rfSignal: '等待日线数据' });
-  assert(idle.dir === 0 && idle.levels === null && idle.head === '等待日线数据', '空仓时说明状态，不给价位');
-  assert(h1SignalView({ ok: false, active: null }).head === '等待 1 小时数据', '数据未到');
-  assert(h1SignalView(null) === null, '没有 1h 规则的品种不显示');
-}
 
 console.log('PASS pattern-status');

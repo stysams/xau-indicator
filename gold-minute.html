@@ -175,8 +175,7 @@ try {
           </div>
           <span class="lab">根数</span>
           <div class="seg chart-count-seg" role="group" aria-label="K线根数">
-            <button type="button" data-n="180" aria-pressed="true">180</button>
-            <button type="button" data-n="360" aria-pressed="false">360</button>
+            <button type="button" data-n="360" aria-pressed="true">360</button>
             <button type="button" data-n="480" aria-pressed="false">480</button>
           </div>
           <span class="xau-usidx-factor-info" id="xauUsidxFactorInfo" hidden></span>
@@ -539,7 +538,6 @@ try {
         <div class="pat-head-col pat-head-right">
           <span class="pat-head-status">状态</span>
           <div class="pat-head-actions">
-            <button type="button" class="pat-btn" id="btnPatternShape" aria-expanded="false" aria-controls="patShapeRow" title="分析图上当前 K 线的涨跌趋势。只读已加载的 K 线，不请求接口">形态分析</button>
             <button type="button" class="pat-btn" id="btnPatternRecalc" title="立即重新计算 K 线形态与开单/止盈止损点位">重算</button>
             <button type="button" class="pat-btn" id="btnPatternFold" aria-expanded="true" title="收起或展开面板">收起</button>
             <button type="button" class="pat-btn" id="btnPatternClose" title="关闭形态开单浮窗">×</button>
@@ -557,99 +555,75 @@ try {
             </div>
           </div>
         </div>
-        <div class="pat-row" id="patAtrRow" title="经典档的止损距离 = 倍数 × ATR。TP1 与止损等距，TP2 按原来的 R 倍数一起放大或缩小。按品种和周期分别保存；改动后按仅观察显示">
-          <label class="pat-key" for="patAtr">ATR 档位</label>
-          <div class="pat-val pat-atr">
-            <input type="range" id="patAtr" min="1" max="8" step="0.5" value="2">
-            <output class="num" id="patAtrVal" for="patAtr">×2</output>
-            <button type="button" class="pat-btn" id="btnPatternAtrReset" disabled>默认</button>
-          </div>
-        </div>
-        <div class="pat-row" id="patCostRow" hidden>
-          <div class="pat-key">成本限制</div>
-          <div class="pat-val pat-log-bar">
-            <span class="pat-cost" id="patCost">--</span>
-            <button type="button" class="pat-btn" id="btnPatternCost" aria-pressed="false" title="点差成本占止损的比例过高时默认不开单（1 分上限 8%，3 / 5 / 15 分上限 5%）。放开后这类单也会显示，并按仅观察处理。黄金 1 分两年回看：被挡的单每笔平均约 −0.10R 至 −0.22R，未被挡的约 −0.02R 至 −0.04R">放开限制</button>
-          </div>
-        </div>
-        <div class="pat-row pat-now-row">
-          <div class="pat-key">
-            <button type="button" class="pat-now-btn" id="btnPatternNow" title="按图上当前盘面给出一个多或空的开单方向，并保存入场、止损、TP1、TP2 点位。不计入任何统计">当前信号</button>
-          </div>
-          <div class="pat-val num pat-now is-muted" id="patNow" aria-live="polite">点左侧按钮，按当前盘面给出多空方向</div>
-        </div>
-        <div class="pat-row">
-          <div class="pat-key">点位记录</div>
-          <div class="pat-val pat-log-bar">
-            <span id="patLogCount">形态 0 · 当前 0</span>
-            <button type="button" class="pat-btn" id="btnPatternLog" aria-haspopup="dialog" title="在弹窗里查看当前品种的点位记录：形态信号自动记录并跟踪先到止损还是 TP1，「当前信号」由点击按钮保存">查看记录</button>
-          </div>
-        </div>
-        <div class="pat-row pat-now-row">
-          <div class="pat-key">
-            <button type="button" class="pat-now-btn pat-toggle" id="btnPatternLevels" aria-pressed="false" title="按价格形态分析支撑和压力并画在主图上：摆动前高前低、双顶双底、颈线、反转 K 线形态极值、突破后角色互换。只用已收盘 K 线，不引用其它指标。再点一次隐藏">支压点位</button>
-          </div>
-          <div class="pat-val num pat-levels is-muted" id="patLevels">点左侧按钮，在图上标出支撑和压力</div>
-        </div>
-        <div class="pat-row" id="patShapeRow" hidden>
-          <div class="pat-key">形态分析</div>
-          <div class="pat-val pat-shape" id="patShape">--</div>
-        </div>
-        <div class="pat-row" id="patH1Row" hidden>
-          <div class="pat-key">1小时信号</div>
-          <div class="pat-val num pat-h1 is-muted" id="patH1">--</div>
-        </div>
         <div class="pat-row">
           <div class="pat-key">当前订单</div>
           <div class="pat-val is-muted" id="patOrder"><i class="pat-dot flat" aria-hidden="true"></i>观望中</div>
         </div>
         <div class="pat-row">
-          <div class="pat-key">当前时段</div>
-          <div class="pat-val is-gold" id="patSession">--</div>
+          <div class="pat-key">点位</div>
+          <div class="pat-val num pat-lines is-muted" id="patPoints">--</div>
         </div>
         <div class="pat-row">
-          <div class="pat-key">趋势方向</div>
-          <div class="pat-val is-muted" id="patTrend">--</div>
+          <div class="pat-key">状态</div>
+          <div class="pat-val pat-lines is-muted" id="patStatus">--</div>
         </div>
+        <div class="pat-tf num" id="patTf" role="table" aria-label="大周期信号" hidden></div>
         <div class="pat-row">
-          <div class="pat-key">K线形态</div>
-          <div class="pat-val is-muted" id="patName">等待形态</div>
+          <div class="pat-key">表现</div>
+          <div class="pat-val num pat-lines">
+            <span class="pat-stat is-muted" id="patRecent">近端 --</span>
+            <span class="pat-stat is-muted" id="patVerdict">回测 未检验</span>
+          </div>
         </div>
-        <div class="pat-row">
-          <div class="pat-key">开仓价格</div>
-          <div class="pat-val num is-cyan" id="patEntry">--</div>
+        <div class="pat-row" id="patNowRow" hidden>
+          <div class="pat-key pat-key-close">当前信号<button type="button" class="pat-btn" id="btnPatternNowHide" title="收起这次结果，点位仍留在记录里">收起</button></div>
+          <div class="pat-val num pat-now" id="patNow" aria-live="polite"></div>
         </div>
-        <div class="pat-row">
-          <div class="pat-key">止损价格</div>
-          <div class="pat-val num is-dn" id="patSl">--</div>
+        <div class="pat-row" id="patLevelsRow" hidden>
+          <div class="pat-key">支压点位</div>
+          <div class="pat-val num pat-levels is-muted" id="patLevels">--</div>
         </div>
-        <div class="pat-row">
-          <div class="pat-key">止盈目标</div>
-          <div class="pat-val num is-up pat-tp" id="patTp">--</div>
+        <div class="pat-row" id="patShapeRow" hidden>
+          <div class="pat-key">形态分析</div>
+          <div class="pat-val pat-shape" id="patShape">--</div>
         </div>
-        <div class="pat-row">
-          <div class="pat-key">时段倍数</div>
-          <div class="pat-val num is-amber" id="patMult">SL×1.5 | TP1×1.5 | TP2×3.45</div>
+        <div id="patSetBox" hidden>
+          <div class="pat-row" id="patAtrRow" title="经典档的止损距离 = 倍数 × ATR。TP1 与止损等距，TP2 按原来的 R 倍数一起放大或缩小。按品种和周期分别保存；改动后按仅观察显示">
+            <label class="pat-key" for="patAtr">ATR 档位</label>
+            <div class="pat-val pat-atr">
+              <input type="range" id="patAtr" min="1" max="8" step="0.5" value="2">
+              <output class="num" id="patAtrVal" for="patAtr">×2</output>
+              <button type="button" class="pat-btn" id="btnPatternAtrReset" disabled>默认</button>
+            </div>
+          </div>
+          <div class="pat-row" id="patCostRow" hidden>
+            <div class="pat-key">成本限制</div>
+            <div class="pat-val pat-log-bar">
+              <span class="pat-cost" id="patCost">--</span>
+              <button type="button" class="pat-btn" id="btnPatternCost" aria-pressed="false" title="点差成本占止损的比例过高时默认不开单（1 分上限 8%，3 / 5 / 15 分上限 5%）。放开后这类单也会显示，并按仅观察处理。黄金 1 分两年回看：被挡的单每笔平均约 −0.10R 至 −0.22R，未被挡的约 −0.02R 至 −0.04R">放开限制</button>
+            </div>
+          </div>
+          <div class="pat-row" id="patPauseRow" hidden>
+            <div class="pat-key">连损暂停</div>
+            <div class="pat-val pat-log-bar">
+              <span class="pat-cost" id="patPause">--</span>
+              <button type="button" class="pat-btn" id="btnPatternPause" aria-pressed="false" title="同一方向连续 2 笔先到止损后，这个方向停 60 根 K 线再开；中间有反向单或先到 TP1 的单就重新数。启用后按仅观察显示。黄金 1 分约两年回看：单数少约 14%，先到 TP1 的比例仍约 50%，每笔盈亏基本不变，不提高胜率">启用</button>
+            </div>
+          </div>
+          <div class="pat-row">
+            <div class="pat-key">提示音</div>
+            <div class="pat-val pat-log-bar">
+              <span class="pat-cost">1 分图上，大周期<br>出新信号时响一声</span>
+              <button type="button" class="pat-btn" id="btnPatternBeep" aria-pressed="true" title="信号在 K 线收盘确认时响。打开页面、换档位或改设置后已有的信号不响。浏览器要求先在页面上点过一次才能出声">启用</button>
+            </div>
+          </div>
         </div>
-        <div class="pat-row">
-          <div class="pat-key">盈亏</div>
-          <div class="pat-val num is-muted" id="patPnl">0%</div>
-        </div>
-        <div class="pat-row">
-          <div class="pat-key">近端期望</div>
-          <div class="pat-val num pat-stat is-muted" id="patExpect">--</div>
-        </div>
-        <div class="pat-row">
-          <div class="pat-key">近端胜率</div>
-          <div class="pat-val num is-muted" id="patWinRate">--</div>
-        </div>
-        <div class="pat-row">
-          <div class="pat-key">回测检验</div>
-          <div class="pat-val pat-stat is-muted" id="patVerdict">未检验</div>
-        </div>
-        <div class="pat-row">
-          <div class="pat-key" id="patRfLabel">RF 信号</div>
-          <div class="pat-val is-muted" id="patRf">观望等待</div>
+        <div class="pat-tools" role="group" aria-label="面板工具">
+          <button type="button" class="pat-btn" id="btnPatternNow" title="按图上当前盘面给出一个多或空的开单方向，并保存入场、止损、TP1、TP2 点位。不计入任何统计">当前信号</button>
+          <button type="button" class="pat-btn" id="btnPatternLevels" aria-pressed="false" aria-controls="patLevelsRow" title="按价格形态分析支撑和压力并画在主图上：摆动前高前低、双顶双底、颈线、反转 K 线形态极值、突破后角色互换。只用已收盘 K 线，不引用其它指标。再点一次隐藏">支压点位</button>
+          <button type="button" class="pat-btn" id="btnPatternShape" aria-expanded="false" aria-controls="patShapeRow" title="分析图上当前 K 线的涨跌趋势。只读已加载的 K 线，不请求接口">形态分析</button>
+          <button type="button" class="pat-btn" id="btnPatternLog" aria-haspopup="dialog">记录 0</button>
+          <button type="button" class="pat-btn" id="btnPatternSet" aria-expanded="false" aria-controls="patSetBox">设置</button>
         </div>
       </div>
     </aside>

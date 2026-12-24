@@ -463,9 +463,9 @@ export function closeFastReplay(tr, kind, price, now, hist, marks) {
   marks.push({ t: tr.t, dir: tr.dir });
 }
 
-export function beepAlert(level) {
+export function beepAlert(level, on = state.fastBeep) {
   // level: 'watch' (预警) | 'ready' (就绪) | 'open' (开单)
-  if (!state.fastBeep) return;
+  if (!on) return;
   const tones = {
     watch: { freq: 660, dur: 0.08, vol: 0.03 },   // 预警：低频短促
     ready: { freq: 880, dur: 0.12, vol: 0.05 },   // 就绪：中频中等

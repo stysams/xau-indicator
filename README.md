@@ -12,7 +12,11 @@
 
 形态开单面板的档位改为「经典」「稳健」「xaudz」，去掉「防追顶」。经典档新增「ATR 档位」滑杆，可在 1 至 8 倍 ATR 之间每 0.5 倍调节止损，TP1 仍与止损 1:1，TP2 保持原来的 R 倍数；按品种和周期分别保存，点「默认」恢复。拉动后回测结论不适用，一律标「仅观察」。稳健与 xaudz 不受滑杆影响。
 
-「点位记录」新增形态信号的自动记录：面板打开时记下当前持有的单和之后新出的信号，保存入场、止损、TP1、TP2，并跟踪先到止损还是 TP1。打开之前的历史信号不补记。详见[发布说明](docs/releases/release-notes.md)。
+「点位记录」新增形态信号的自动记录：面板打开时记下当前持有的单和之后新出的信号，保存入场、止损、TP1、TP2，并跟踪先到止损还是 TP1。打开之前的历史信号不补记。
+
+黄金、ETH、BTC 的 1 分经典档新增「连损暂停」开关，默认关闭。启用后，同一方向连续 2 笔先到止损，这个方向就停 60 根 K 线再开。它只减少单数，不提高胜率，启用后一律标「仅观察」。主图根数去掉 180，默认 360。
+
+形态开单面板从二十多行精简到几行：当前订单、点位、状态、大周期信号和表现，不常改的设置收进「设置」。1 分图新增 3 分、5 分、15 分信号，与原来的 1 小时信号列在一起；新信号高亮 10 分钟并响一声，提示音可以关。详见[发布说明](docs/releases/release-notes.md)。
 
 ### 2026-12-22
 
@@ -93,14 +97,14 @@ WITH_BROWSER=1 node tests/run-all.mjs   # 追加基线回归（需要本机 Chro
 ```bash
 node tools/pattern-backtest/fetch.mjs          # 拉取或增量更新 K 线缓存（存在 tools/pattern-backtest/data/，不入库）
 node tools/pattern-backtest/run.mjs            # 各品种 × 周期 × 档位的训练段、测试段与随机基线
-node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「回测检验」读取的结论文件
+node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「表现」里回测一行读取的结论文件
 ```
 
 黄金 1 小时回测需要 1 小时历史，默认拉取集合已包含；缺少时跳过该周期。
 
 当前结论中的黄金 1 分、3 分使用 2024-12-13 起约 24 个月的 1 分历史。缓存不入库，默认只拉 30000 根；重新执行 `--write` 前，先用 `fetch.mjs xau 1m <根数> <截止日期>` 分段补齐，历史过短时结论可能擦线误判。
 
-回测直接调用页面上的 `computePatternPlan`，按时间先后逐根推进。数据前 60% 为训练段，后 40% 为测试段。每笔盈亏按 R 计（R 为初始止损距离），TP1 平半仓，再扣除 `MARKETS.patternCost` 的往返成本。随机基线使用相同的止损止盈和成本，只把开仓时点和方向换成随机。某个组合判为通过，需要同时满足：两段的每笔净 R 都大于 0，都高于同段随机基线，测试段至少 100 笔，且测试段优势超过 2 个标准误。改动参数后，至少两个组合通过才算有效，此前已通过的组合也不能变差。没有通过检验的组合（未通过、样本不足、未检验）在页面上只标「仅观察」：浮窗、主图、悬停提示和信号线都用偏多 / 偏空描述方向，不显示成订单。浮窗里的「近端胜率」只统计当前加载的 180–480 根，通常只有十几笔，不能用来比较参数好坏。
+回测直接调用页面上的 `computePatternPlan`，按时间先后逐根推进。数据前 60% 为训练段，后 40% 为测试段。每笔盈亏按 R 计（R 为初始止损距离），TP1 平半仓，再扣除 `MARKETS.patternCost` 的往返成本。随机基线使用相同的止损止盈和成本，只把开仓时点和方向换成随机。某个组合判为通过，需要同时满足：两段的每笔净 R 都大于 0，都高于同段随机基线，测试段至少 100 笔，且测试段优势超过 2 个标准误。改动参数后，至少两个组合通过才算有效，此前已通过的组合也不能变差。没有通过检验的组合（未通过、样本不足、未检验）在页面上只标「仅观察」：浮窗、主图、悬停提示和信号线都用偏多 / 偏空描述方向，不显示成订单。浮窗「表现」里的近端胜率只统计当前加载的 360 或 480 根，笔数很少，不能用来比较参数好坏。
 
 `tests/_baseline/snapshot.json` 锁定了 33 个场景下全部 `compute*` 与 `judge` 的输出。确实要改变行为时，用 `node tests/_baseline/record.mjs` 重录并 review 差异。基线走 `window.__goldTest`，与内部结构无关，重构时不必改动。Chrome 路径可用 `CHROME_PATH` 覆盖。
 
@@ -115,7 +119,7 @@ node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「回测检�
 ### 主图
 
 - 周期：10 秒、1 分、5 分、15 分、1 小时、4 小时、1 日
-- 根数：180、360、480，默认 180
+- 根数：360、480，默认 360
 - 滚轮对准鼠标位置缩放，拖动平移，双击或「复位」回到盯盘视窗
 - 盯盘时最新一根默认放在画面中间偏左，右侧留空，可贴右沿跟随实时最后一根
 - 时间信号线：主图底部色点汇总近期触发事件；悬停时以竖线连接对应 K 线，「信号线」按钮可开关
@@ -151,14 +155,13 @@ node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「回测检�
 
 ### 界面截图
 
-截图文件都在仓库的 `memory/` 目录。README 用根目录相对路径引用，GitHub 会直接显示。本机跑起 `serve.js` 后，同一文件对应 `/memory/<文件名>`，例如 <http://127.0.0.1:8787/memory/_bars-180.png>。
+截图文件都在仓库的 `memory/` 目录。README 用根目录相对路径引用，GitHub 会直接显示。本机跑起 `serve.js` 后，同一文件对应 `/memory/<文件名>`，例如 <http://127.0.0.1:8787/memory/_bars-360.png>。
 
 | 截图 | 仓库路径 | 本机地址 |
 | --- | --- | --- |
-| 桌面 180 根 | `memory/_bars-180.png` | `/memory/_bars-180.png` |
 | 桌面 360 根 | `memory/_bars-360.png` | `/memory/_bars-360.png` |
 | 桌面 480 根 | `memory/_bars-480.png` | `/memory/_bars-480.png` |
-| 手机 180 根 | `memory/_bars-mobile.png` | `/memory/_bars-mobile.png` |
+| 手机（旧版 180 根） | `memory/_bars-mobile.png` | `/memory/_bars-mobile.png` |
 | 企稳开关 | `memory/_hold-menu.png` | `/memory/_hold-menu.png` |
 | 1 分企稳受阻 | `memory/_hold-live.png` | `/memory/_hold-live.png` |
 | 5 分企稳受阻 | `memory/_hold-live-5m.png` | `/memory/_hold-live-5m.png` |
@@ -166,7 +169,7 @@ node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「回测检�
 | 真实行情超级趋势 | `memory/_trend-live-st.png` | `/memory/_trend-live-st.png` |
 | 合成箱体 + 超级趋势 | `memory/_trend-box-synth.png` | `/memory/_trend-box-synth.png` |
 
-**根数：180 / 360 / 480**
+**根数：360 / 480**
 
 ![360 根](memory/_bars-360.png)
 
@@ -174,7 +177,7 @@ node tools/pattern-backtest/run.mjs --write    # 同时更新浮窗「回测检�
 
 **手机**
 
-![手机宽度 180 根](memory/_bars-mobile.png)
+![手机宽度，旧版 180 根](memory/_bars-mobile.png)
 
 **企稳 / 受阻**
 

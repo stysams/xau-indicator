@@ -830,6 +830,20 @@ function h1Aligned(dir, dailyDir, e20v, e50v) {
   return dailyDir === dir && dir * (e20v - e50v) > 0;
 }
 
+// 「连损暂停」：同一方向连续 losses 笔先到止损后，该方向停 bars 根再开。
+// 中间有反向单、或先到 TP1 的单就重新数。只减少单数，回看并不提高胜率
+export const LOSS_PAUSE = { losses: 2, bars: 60 };
+
+// 第 i 根还在暂停期内时返回剩余根数（含第 i 根），否则为 0
+export function lossPauseLeft(history, dir, i) {
+  const last = history[history.length - 1];
+  for (let j = 1; j <= LOSS_PAUSE.losses; j++) {
+    const o = history[history.length - j];
+    if (!o || o.dir !== dir || o.status !== 'sl') return 0;
+  }
+  return Math.max(0, LOSS_PAUSE.bars + 1 - (i - last.exitI));
+}
+
 function emptyPlan(nowMs, mode, why, atrMult) {
   const sess = withAtrMult(sessionProfileForTs(nowMs, state.tf), atrMult);
   return {
@@ -859,6 +873,7 @@ function emptyPlan(nowMs, mode, why, atrMult) {
     cost: null,
     overCost: 0,
     atrMult: atrMult == null ? null : atrMult,
+    lossPause: null,
     label: '形态开单 · 样本不足',
     why: why || '至少需要 24 根 K 线计算形态与波动区间。',
   };
@@ -1017,6 +1032,7 @@ function computeXaudzPlan(klines, ticker, now) {
 // opts.daily：1h 周期用的日线；不传时由足够长的 1h K 线合成（离线回测）
 // opts.costFree：放开成本限制，成本占比过高的单也开，并标 overCost。只由页面开关传入，离线回测始终按限制计算
 // opts.atrMult：经典档止损的 ATR 倍数，只由页面滑杆传入；不传为默认倍数，离线回测始终用默认
+// opts.lossPause：1 分经典档的连损暂停，只由页面开关传入，离线回测始终不启用
 export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
@@ -1053,6 +1069,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   let lastClosed = null;
   let coolUntil = -1;
   const costFree = !!(opts && opts.costFree);
+  const lossPause = use1mClassicSr && !!(opts && opts.lossPause);
   let overCost = 0;
   const marks = [];
   const history = [];
@@ -1131,6 +1148,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     }
     if (!patT) continue;
     if (active && active.dir === patT.dir) continue;
+    if (lossPause && lossPauseLeft(history, patT.dir, i) > 0) continue;
 
     const sessT = withAtrMult(sessionProfileForTs(k.t * 1000, tf), atrMult);
     const orderT = buildOrder(klines, i, patT.dir, patT, at, sessT, is3m && !shortCfgFor(tf, mkt()));
@@ -1173,6 +1191,11 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     }
   }
 
+  // 正在暂停的方向，剩余根数从下一根收盘的 K 线算起
+  const pauseDir = lossPause && lastClosed ? lastClosed.dir : 0;
+  const pauseLeft = pauseDir ? lossPauseLeft(history, pauseDir, end + 1) : 0;
+  const pausedDir = pauseLeft > 0 ? pauseDir : 0;
+
   // 未收盘 K 线只作预备提示，不提前确认开仓
   let forming = null;
   if (hasForming) {
@@ -1194,7 +1217,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
         !(mode === 'safe' && isChasingExtreme(klines, n - 1, fRaw.dir, fAt, boll, { lookback: 24, maxPos: 0.78, maxZ: 1.5 }));
       fPat = fTrendOk ? fRaw : null;
     }
-    if (fPat && (!active || active.dir !== fPat.dir)) {
+    if (fPat && fPat.dir !== pausedDir && (!active || active.dir !== fPat.dir)) {
       forming = fPat;
     }
   }
@@ -1222,7 +1245,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   // 空仓时给出参考建议（趋势回踩或压力/支撑反转观察）
   let watch = null;
   const h1Off = !!h1Cfg && (!h1Daily || !h1Aligned(trendDir, h1Daily[end], e20[end], e50[end]));
-  if (!active && livePx != null && trendDir !== 0 && !chopFiltered && !h1Off) {
+  if (!active && livePx != null && trendDir !== 0 && trendDir !== pausedDir && !chopFiltered && !h1Off) {
     let wDir = trendDir;
     let wKind = 'trend';
     const watchBlocked = useWall && (mode === 'safe'
@@ -1273,7 +1296,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const wins = stats.wins;
 
   let rfSignal = h1Cfg && !h1Daily ? '等待日线数据'
-    : (h1Off ? '日线与 1 小时不同向 · 观望' : (chopFiltered ? '震荡过滤 · 观望' : '观望等待'));
+    : (h1Off ? '日线与 1 小时不同向 · 观望' : (chopFiltered ? '震荡过滤 · 观望' : (pausedDir && trendDir === pausedDir ? '连损暂停 · 观望' : '观望等待')));
   if (active) {
     const barsHeld = end - active.i;
     if (barsHeld === 0) rfSignal = active.dir > 0 ? '新触发做多' : '新触发做空';
@@ -1317,7 +1340,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     usedSess.id,
     overCost,
     atrMult,
-  ].join('|');
+  ].concat(lossPause ? ['pause', pausedDir] : []).join('|');
 
   return {
     ok: true,
@@ -1341,6 +1364,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     cost: costLimitState(tf, mkt(), cEnd, atEnd, liveSess.slMult, costFree),
     overCost: overCost,
     atrMult: atrMult,
+    lossPause: use1mClassicSr ? { on: lossPause, dir: pausedDir, left: pauseLeft, ...LOSS_PAUSE } : null,
     marks: marks.slice(-12),
     history: history,
     stats: stats,
@@ -1360,43 +1384,6 @@ export function liveOrder(order, bar, live) {
   const c = Number.isFinite(live) ? live : bar.c;
   stepOrder(o, { ...bar, c: c, h: Math.max(bar.h, c), l: Math.min(bar.l, c) }, o.i + 1, o.atr * BE_CUSHION_ATR);
   return o;
-}
-
-// computePatternPlan 内部按 state.tf 判断周期；在别的周期上算 1h 计划时临时切换，同步算完即还原
-function h1Plan(bars, ticker, now, mode, daily, atrMult) {
-  const tf = state.tf;
-  state.tf = '1h';
-  try {
-    return computePatternPlan(bars, ticker, now, mode, { daily: daily, atrMult: atrMult });
-  } finally {
-    state.tf = tf;
-  }
-}
-
-// 在其它周期的图上读取 1 小时信号，用推送维护的 1h / 1d K 线计算；没有 1h 规则的品种返回 null。
-// xaudz 只有 1 分钟，按经典档取
-export function getH1Signal(ticker) {
-  if (!mkt().patternH1) return null;
-  const cur = normalizePatternMode(state.patternMode);
-  const mode = cur === 'xaudz' ? 'classic' : cur;
-  const bars = (state.mtf && state.mtf['1h']) || [];
-  const daily = (state.mtf && state.mtf['1d']) || [];
-  const last = bars[bars.length - 1];
-  const dLast = daily[daily.length - 1];
-  const live = ticker && Number.isFinite(ticker.last) ? ticker.last : null;
-  const now = Date.now();
-  // 末根是否已收盘只随时间变化，要进缓存键，否则收盘后仍沿用旧结果
-  const closed = !!last && now >= (last.t + 3600) * 1000;
-  const atrMult = mode === 'classic' ? panelAtrMult('1h') : null;
-  const key = [state.mkt, mode, bars.length, last && last.t, last && last.h, last && last.l, last && last.c, closed,
-    daily.length, dLast && dLast.t, live, atrMult].join(':');
-  if (state._h1SignalKey === key && state._h1Signal) return state._h1Signal;
-  const pack = h1Plan(bars, ticker, now, mode, daily, atrMult);
-  pack.observeOnly = patternObserveOnly(state.mkt, '1h', mode) || atrMult != null;
-  pack.liveActive = closed ? pack.active : liveOrder(pack.active, last, live);
-  state._h1SignalKey = key;
-  state._h1Signal = pack;
-  return pack;
 }
 
 export function getPatternPlan(klines, ticker) {
@@ -1422,12 +1409,16 @@ export function getPatternPlan(klines, ticker) {
     dLast ? daily.length + '@' + dLast.t : '',
     state.patternCostFree ? 'free' : '',
     atrMult,
+    state.patternLossPause ? 'pause' : '',
   ].join(':');
   if (state._patternKey === key && state._pattern) return state._pattern;
-  const pack = computePatternPlan(klines, ticker, now, mode, { daily: daily, costFree: !!state.patternCostFree, atrMult: atrMult });
+  const pack = computePatternPlan(klines, ticker, now, mode, {
+    daily: daily, costFree: !!state.patternCostFree, atrMult: atrMult, lossPause: !!state.patternLossPause,
+  });
   // 浮窗、主图、悬停与信号线统一读这个标记；计算与离线回测不受影响。
-  // 回测结论只对默认倍数、有成本限制的规则成立：拉动过 ATR 滑杆，或窗口里出现超限的单，一律按仅观察
-  pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode) || pack.overCost > 0 || atrMult != null;
+  // 回测结论只对默认倍数、有成本限制、不暂停的规则成立：拉动过 ATR 滑杆、窗口里出现超限的单、或启用了连损暂停，一律按仅观察
+  pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode) || pack.overCost > 0 || atrMult != null ||
+    !!(pack.lossPause && pack.lossPause.on);
   state._patternKey = key;
   state._pattern = pack;
   return pack;

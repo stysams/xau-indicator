@@ -247,6 +247,8 @@ export function loadInd() {
     if (typeof raw.fibExt === 'boolean') state.fibExt = raw.fibExt;
     if (typeof raw.patternMode === 'string') state.patternMode = normalizePanelMode(raw.patternMode);
     if (typeof raw.patternCostFree === 'boolean') state.patternCostFree = raw.patternCostFree;
+    if (typeof raw.patternLossPause === 'boolean') state.patternLossPause = raw.patternLossPause;
+    if (typeof raw.patternBeep === 'boolean') state.patternBeep = raw.patternBeep;
     if (raw.patternAtr && typeof raw.patternAtr === 'object') {
       state.patternAtr = {};
       Object.keys(raw.patternAtr).forEach((k) => {
@@ -274,6 +276,8 @@ export function saveInd() {
       fibMode: normalizeFibMode(state.fibMode), fibExt: !!state.fibExt,
       patternMode: normalizePanelMode(state.patternMode),
       patternCostFree: !!state.patternCostFree,
+      patternLossPause: !!state.patternLossPause,
+      patternBeep: !!state.patternBeep,
       patternAtr: Object.assign({}, state.patternAtr),
       patternLevelsOn: !!state.patternLevelsOn,
       srMode: state.srMode,

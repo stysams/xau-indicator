@@ -8,9 +8,8 @@ import { barsForChart } from '../net/rest.js';
 import { $, isMarketOpen, mkt, state } from '../state.js';
 import { clearLogRecords, logRecords, logRowHtml, removeLogRecord } from './pattern-log.js';
 
-const HINT = '点左侧按钮，按当前盘面给出多空方向';
 const TITLE = '六项投票定方向：均线、高低点、近 20 根、力度、趋势方向、形态单方向；打平时看收盘在 EMA20 哪一侧。\n' +
-  '入场取点击时的最新价，止损止盈沿用当前档位的倍数。只存点位，不计入近端期望、近端胜率和模拟交易。\n' +
+  '入场取点击时的最新价，止损止盈沿用当前档位的倍数。只存点位，不计入「表现」和模拟交易。\n' +
   '不保证胜率：用黄金历史各周期随机抽 6000 个时点回看，先到 TP1 的比例为 1 分 48%、5 分 50%、15 分 52%、1 小时 51%；' +
   '扣成本后 1 分、5 分每笔为负，其中 1 分不比随机方向好。';
 
@@ -98,11 +97,14 @@ export function renderNowSignal() {
   if (key === drawnKey) return;
   drawnKey = key;
 
-  out.className = 'pat-val num pat-now' + (view.rec ? '' : (view.msg ? ' is-warn' : ' is-muted'));
+  $('patNowRow').hidden = !view.rec && !view.msg;
+  out.className = 'pat-val num pat-now' + (view.rec ? '' : ' is-warn');
   out.title = TITLE;
   if (view.rec) out.innerHTML = resultHtml(view.rec, view.msg);
-  else out.textContent = view.msg || HINT;
-  $('patLogCount').textContent = '形态 ' + autoN + ' · 当前 ' + recs.length;
+  else out.textContent = view.msg;
+  const log = $('btnPatternLog');
+  log.textContent = '记录 ' + (autoN + recs.length);
+  log.title = '查看当前品种的点位记录：形态信号 ' + autoN + ' 条，自动记录并跟踪先到止损还是 TP1；当前信号 ' + recs.length + ' 条，由点击「当前信号」保存';
 }
 
 const LOG_VIEWS = {
@@ -153,7 +155,8 @@ function takeNowSignal() {
   view.msg = setRecords(records(true).concat(rec)) ? '' : '未能存到本机';
 }
 
-export function bindNowSignal() {
+// onResize：结果行出现或收起后调用，让面板重新对齐
+export function bindNowSignal(onResize) {
   const dlg = $('patLogDlg');
   const refreshLog = () => {
     renderNowSignal();
@@ -162,6 +165,13 @@ export function bindNowSignal() {
   $('btnPatternNow').addEventListener('click', () => {
     takeNowSignal();
     renderNowSignal();
+    onResize();
+  });
+  $('btnPatternNowHide').addEventListener('click', () => {
+    view.rec = null;
+    view.msg = '';
+    renderNowSignal();
+    onResize();
   });
   $('btnPatternLog').addEventListener('click', () => {
     records(true);

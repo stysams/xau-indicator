@@ -1,10 +1,11 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
 import {
-  ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getH1Signal, getPatternPlan, normalizeAtrMult, normalizePanelMode, panelAtrMult,
+  ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getPatternPlan, normalizeAtrMult, normalizePanelMode, panelAtrMult,
 } from '../indicators/pattern.js';
-import { costLimitView, h1SignalView, patternWording } from '../indicators/pattern-status.js';
+import { costLimitView, lossPauseView, patternWording } from '../indicators/pattern-status.js';
 import { getPatternLevels, levelLabel, levelTitle } from '../indicators/pattern-level.js';
+import { getTfSignal, isNewSignal, signalDepth, signalTfs, tfSignalView } from '../indicators/pattern-tf.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain } from '../net/loader.js';
@@ -27,34 +28,21 @@ function costText() {
   return parts.length ? parts.join(' + ') : '未计成本';
 }
 
+// 「表现」第一行：近端已平仓订单的胜率与每笔净盈亏
 function renderStats(st) {
-  const expectEl = $('patExpect');
-  const winRateEl = $('patWinRate');
-  const has = st && st.total > 0 && st.avgR != null;
-  if (expectEl) {
-    if (has) {
-      const ci = st.rSe != null ? ' ±' + (1.96 * st.rSe).toFixed(2) : '';
-      expectEl.textContent = fmtR(st.avgR) + ci + ' · ' + st.total + '笔' + (st.enough ? '' : ' · 样本不足');
-      const cls = !st.enough ? 'is-muted' : (st.ciLo > 0 ? 'is-up' : (st.ciHi < 0 ? 'is-dn' : 'is-warn'));
-      expectEl.className = 'pat-val num pat-stat ' + cls;
-    } else {
-      expectEl.textContent = '暂无已平';
-      expectEl.className = 'pat-val num pat-stat is-muted';
-    }
-    expectEl.title = '近端已平仓订单每笔平均净盈亏。R = 初始止损距离；TP1 平半仓，余仓随保本、TP2 或反手离场；' +
-      '已扣成本（' + costText() + '）。± 为 95% 区间。少于 ' + PATTERN_STATS_MIN_N + ' 笔时区间太宽，不能据此比较档位或参数。';
+  const el = $('patRecent');
+  if (!el) return;
+  if (!st || !(st.total > 0) || st.avgR == null) {
+    el.textContent = '近端 暂无已平';
+    el.className = 'pat-stat is-muted';
+    el.title = '';
+    return;
   }
-  if (winRateEl) {
-    if (has) {
-      const pct = Math.round(st.winRate * 100);
-      winRateEl.textContent = pct + '% (' + st.wins + '/' + st.total + ')';
-      winRateEl.className = 'pat-val num ' + (!st.enough ? 'is-muted' : (pct >= 55 ? 'is-up' : (pct < 45 ? 'is-dn' : 'is-amber')));
-    } else {
-      winRateEl.textContent = '暂无已平';
-      winRateEl.className = 'pat-val num is-muted';
-    }
-    winRateEl.title = '扣成本后净盈利的笔数占比。只看胜率会忽略盈亏幅度，请以「近端期望」为准。';
-  }
+  el.textContent = '近端 ' + Math.round(st.winRate * 100) + '%（' + st.wins + '/' + st.total + '）· ' + fmtR(st.avgR) + (st.enough ? '' : ' · 样本少');
+  el.className = 'pat-stat ' + (!st.enough ? 'is-muted' : (st.ciLo > 0 ? 'is-up' : (st.ciHi < 0 ? 'is-dn' : 'is-warn')));
+  el.title = '图上已加载 K 线内已平仓的订单：扣成本后净盈利的笔数占比，和每笔平均净盈亏' +
+    (st.rSe != null ? '（95% 区间 ±' + (1.96 * st.rSe).toFixed(2) + '）' : '') + '。R = 初始止损距离；TP1 平半仓，余仓随保本、TP2 或反手离场；' +
+    '已扣成本（' + costText() + '）。少于 ' + PATTERN_STATS_MIN_N + ' 笔时区间太宽，不能据此比较档位或参数。';
 }
 
 const SHAPE_TITLE = '只看图上已加载的 K 线，不请求接口；展开期间随 K 线自动更新。\n' +
@@ -97,23 +85,44 @@ function renderShape(klines, pack) {
   el.innerHTML = '<span class="pat-shape-head ' + cls(a.dir) + '">' + arrow(a.dir) + a.label + '（' + ups + ' 涨 ' + dns + ' 跌）</span>' + rows.join('');
 }
 
-// 1 分、5 分图上附带显示 1 小时信号供参考（不限制本周期开单）；其它周期、没有 1h 规则的品种不显示这一行
-function renderH1Signal(ticker) {
-  const row = $('patH1Row');
-  const el = $('patH1');
-  if (!row || !el) return;
-  const cfg = mkt().patternH1;
-  const v = cfg && (state.tf === '1m' || state.tf === '5m') ? h1SignalView(getH1Signal(ticker)) : null;
-  row.hidden = !v;
-  if (!v) return;
-  const lv = v.levels;
-  const on = v.dir !== 0 && !v.observe;
-  el.className = 'pat-val num pat-h1 ' + (on ? (v.dir > 0 ? 'is-up' : 'is-dn') : (v.dir ? 'is-warn' : 'is-muted'));
-  el.innerHTML = '<span class="pat-h1-head"><i class="pat-dot ' + (on ? (v.dir > 0 ? 'up' : 'dn') : 'flat') + '" aria-hidden="true"></i>' + v.head + '</span>' +
-    (lv ? '<span class="pat-h1-line">入场 ' + lv.entry + ' | 止损 ' + lv.sl + '</span>' +
-      '<span class="pat-h1-line"><span class="' + (lv.hitTp1 ? 'pat-tp-hit' : '') + '">TP1 ' + lv.tp1 + '</span> | TP2 ' + lv.tp2 + '</span>' : '');
-  el.title = (lv ? '北京时间 ' + v.when + ' 收盘确认，价位按当时计算，现价可能已经走远。\n' : '') +
-    '黄金 1 小时形态开单（仅供参考，不限制本周期开单），档位跟随当前选择（xaudz 按经典）。下方是本周期独立计算的订单和点位。';
+// 各周期上次看到的信号时间，只放内存：打开页面时已有的信号不提醒
+const seenSignals = new Map();
+let tfHtml = '';
+
+// 大周期信号：每个周期一行，各自独立计算，不限制本周期开单。确认后 10 分钟内高亮，1 分图上新出时响一声
+function renderTfSignals(ticker) {
+  const box = $('patTf');
+  if (!box) return;
+  const tfs = signalTfs();
+  const now = Date.now();
+  let ring = false;
+  const rows = tfs.map((tf) => {
+    const plan = getTfSignal(tf, ticker);
+    const meta = state.barMeta[tf];
+    const loaded = !!meta && meta.asked >= signalDepth(tf);
+    if (loaded && plan && plan.ok && !state.paused) {
+      const key = [state.mkt, tf, plan.mode, plan.atrMult, state.patternCostFree, state.limit].join(':');
+      if (isNewSignal(seenSignals, key, tf, plan, now)) ring = true;
+    }
+    return tfSignalView(tf, plan, now, loaded);
+  }).filter(Boolean);
+  if (ring && state.tf === '1m') beepAlert('ready', state.patternBeep);
+  box.hidden = !rows.length;
+  const cell = (cls, text) => '<span role="cell" class="' + cls + '">' + text + '</span>';
+  const html = '<div class="pat-tf-row pat-tf-head" role="row">' +
+    ['周期', '方向', '入场', '止损', 'TP1'].map((x) => '<span role="columnheader">' + x + '</span>').join('') + '</div>' +
+    rows.map((v) => {
+      // 通过回测检验的才用涨跌色，仅观察的用提醒色
+      const cls = !v.dir ? 'flat' : (v.observe ? 'warn' : (v.dir > 0 ? 'up' : 'dn'));
+      const lv = v.levels;
+      return '<div class="pat-tf-row' + (v.fresh ? ' is-fresh' : '') + '" role="row" title="' + v.label + '：' + (v.title || v.side) + '">' +
+        cell('pat-tf-name', v.label) +
+        cell('pat-tf-side ' + cls, '<i class="pat-dot ' + cls + '" aria-hidden="true"></i>' + v.side + (v.fresh ? '<b>新</b>' : '')) +
+        cell('', lv ? lv.entry : '--') + cell(lv && lv.breakeven ? 'is-hit' : '', lv ? lv.sl : '--') + cell(lv && lv.hitTp1 ? 'is-hit' : '', lv ? lv.tp1 : '--') + '</div>';
+    }).join('');
+  if (html === tfHtml) return;
+  tfHtml = html;
+  box.innerHTML = html;
 }
 
 // ATR 滑杆只给经典档：稳健的回测结论只对默认倍数成立，xaudz 有自己的止损算法，都不显示这一行
@@ -165,17 +174,34 @@ function renderCostLimit(pack) {
   if (btn) btn.setAttribute('aria-pressed', String(!!state.patternCostFree));
 }
 
+// 连损暂停的状态与开关，只有 1 分经典档显示
+function renderLossPause(pack) {
+  const row = $('patPauseRow');
+  const el = $('patPause');
+  const btn = $('btnPatternPause');
+  if (!row || !el) return;
+  const v = lossPauseView(pack.lossPause);
+  row.hidden = !v;
+  if (!v) return;
+  el.className = 'pat-cost ' + (v.warn ? 'is-warn' : '');
+  el.textContent = v.head + '\n' + v.note;
+  if (btn) btn.setAttribute('aria-pressed', String(!!state.patternLossPause));
+}
+
 // 「支压点位」：这里只列最近的一档，全部点位画在主图上
 function renderLevels(klines) {
   const el = $('patLevels');
+  const row = $('patLevelsRow');
   const btn = $('btnPatternLevels');
-  if (!el) return;
+  if (!el || !row) return;
   const on = !!state.patternLevelsOn;
   if (btn) btn.setAttribute('aria-pressed', String(on));
-  const pack = on ? getPatternLevels(klines) : null;
-  el.className = 'pat-val num pat-levels' + (pack && pack.ok ? '' : ' is-muted');
-  if (!pack || !pack.ok) {
-    el.textContent = on ? '至少需要 ' + pack.need + ' 根已收盘 K 线' : '点左侧按钮，在图上标出支撑和压力';
+  row.hidden = !on;
+  if (!on) return;
+  const pack = getPatternLevels(klines);
+  el.className = 'pat-val num pat-levels' + (pack.ok ? '' : ' is-muted');
+  if (!pack.ok) {
+    el.textContent = '至少需要 ' + pack.need + ' 根已收盘 K 线';
     el.title = '';
     return;
   }
@@ -186,34 +212,121 @@ function renderLevels(klines) {
     '\n\n描述已走出的价格形态，不预测反转：黄金历史回看，价格到这些点位后先反弹的比例和同距离的随机位置差不多，形态依据多的也不更容易守住。';
 }
 
+// 「表现」第二行：离线回测结论
 function renderVerdict(mode, pack) {
   const el = $('patVerdict');
   if (!el) return;
+  const show = (text, cls, title) => {
+    el.textContent = '回测 ' + text;
+    el.className = 'pat-stat ' + cls;
+    el.title = title;
+  };
   if (pack.overCost > 0) {
-    el.textContent = '不适用 · 含 ' + pack.overCost + ' 笔成本超限';
-    el.className = 'pat-val pat-stat is-muted';
-    el.title = '离线回测按有成本限制的规则计算。放开限制后图上多出成本超限的单，回测结论不适用，全部按仅观察显示。';
+    show('不适用 · 含 ' + pack.overCost + ' 笔成本超限', 'is-muted',
+      '离线回测按有成本限制的规则计算。放开限制后图上多出成本超限的单，回测结论不适用，全部按仅观察显示。');
     return;
   }
   if (pack.atrMult != null) {
-    el.textContent = '不适用 · ATR 已改为 ×' + pack.atrMult;
-    el.className = 'pat-val pat-stat is-muted';
-    el.title = '离线回测按默认倍数 ×' + defaultAtrMults(state.tf).join(' / ×') + ' 计算。拉动 ATR 滑杆后回测结论不适用，全部按仅观察显示；点「默认」恢复。';
+    show('不适用 · ATR 已改为 ×' + pack.atrMult, 'is-muted',
+      '离线回测按默认倍数 ×' + defaultAtrMults(state.tf).join(' / ×') + ' 计算。拉动 ATR 滑杆后回测结论不适用，全部按仅观察显示；在「设置」里点「默认」恢复。');
+    return;
+  }
+  if (pack.lossPause && pack.lossPause.on) {
+    show('不适用 · 已启用连损暂停', 'is-muted', '离线回测按不暂停的规则计算。启用连损暂停后回测结论不适用，全部按仅观察显示。');
     return;
   }
   const v = patternValidationFor(state.mkt, state.tf, mode);
   if (!v) {
-    el.textContent = '未检验';
-    el.className = 'pat-val pat-stat is-muted';
-    el.title = '该品种、周期、档位没有离线回测结果。运行 tools/pattern-backtest 后可生成。';
+    show('未检验', 'is-muted', '该品种、周期、档位没有离线回测结果。运行 tools/pattern-backtest 后可生成。');
     return;
   }
-  el.textContent = (VERDICT_LABEL[v.verdict] || v.verdict) + ' · ' + fmtR(v.avgR) + ' / 随机 ' + fmtR(v.baseR);
-  el.className = 'pat-val num pat-stat ' + (v.verdict === 'pass' ? 'is-up' : (v.verdict === 'fail' ? 'is-dn' : 'is-muted'));
-  el.title = '离线回测（' + PATTERN_VALIDATION.generatedAt + ' 生成）。测试段 ' + v.from + ' 至 ' + v.to + '：' + v.n + ' 笔，每笔净 ' +
+  show((VERDICT_LABEL[v.verdict] || v.verdict) + ' · 每笔 ' + fmtR(v.avgR), v.verdict === 'pass' ? 'is-up' : (v.verdict === 'fail' ? 'is-dn' : 'is-muted'),
+    '离线回测（' + PATTERN_VALIDATION.generatedAt + ' 生成）。测试段 ' + v.from + ' 至 ' + v.to + '：' + v.n + ' 笔，每笔净 ' +
     fmtR(v.avgR) + '（±' + (1.96 * v.se).toFixed(2) + '），同段随机入场 ' + fmtR(v.baseR) + '；训练段 ' + v.trainN + ' 笔，每笔净 ' +
-    fmtR(v.trainR) + '，随机 ' + fmtR(v.trainBaseR) + '。\n通过标准：' + PATTERN_VALIDATION.rule + '。';
+    fmtR(v.trainR) + '，随机 ' + fmtR(v.trainBaseR) + '。\n通过标准：' + PATTERN_VALIDATION.rule + '。');
 }
+
+// 「当前订单」：方向、形态与浮动盈亏
+function renderOrder(pack, observe) {
+  const el = $('patOrder');
+  if (!el) return;
+  const o = pack.active;
+  const watch = o ? null : pack.watch;
+  const ref = o || pack.forming || watch;
+  el.title = observe ? '该品种、周期、档位未通过离线回测检验，只作结构观察，不作开单信号。详见「表现」里的回测一行。' : '';
+  if (!ref) {
+    el.className = 'pat-val is-muted';
+    el.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>观望中';
+    return;
+  }
+  const up = ref.dir > 0;
+  const lead = o ? '' : (pack.forming ? '预备' : (watch.kind === 'rev' ? '极值' : (up ? '待回踩' : '待反抽')));
+  const name = o ? o.pattern.name : (pack.forming ? pack.forming.name : '');
+  const solid = o && !observe;
+  el.className = 'pat-val ' + (solid ? (up ? 'is-up' : 'is-dn') : 'is-warn');
+  let pnl = '';
+  if (o && pack.pnlPts != null) {
+    const pts = pack.pnlPts;
+    pnl = '<span class="num ' + (pts > 0 ? 'is-up' : (pts < 0 ? 'is-dn' : 'is-muted')) + '">' + (pts > 0 ? '+' : '') + px(pts) + '</span>';
+  }
+  el.innerHTML = '<i class="pat-dot ' + (solid ? (up ? 'up' : 'dn') : (observe ? 'flat' : 'warn')) + '" aria-hidden="true"></i>' +
+    (observe ? '仅观察 · ' : '') + lead + (observe ? (up ? '偏多' : '偏空') : (up ? '做多' : '做空')) + (name ? ' · ' + name : '') + pnl;
+}
+
+// 「点位」：入场、止损、TP1、TP2 两行放下；空仓时给参考位
+function renderPoints(pack, observe) {
+  const el = $('patPoints');
+  if (!el) return;
+  const o = pack.active;
+  const lv = o || pack.watch;
+  el.className = 'pat-val num pat-lines' + (lv ? '' : ' is-muted');
+  el.title = (pack.session ? pack.session.name + '时段，' : '') + '止损与止盈为 ATR 的倍数：' + (pack.multText || '--');
+  if (!lv) {
+    el.innerHTML = '<span>暂无点位</span>';
+    return;
+  }
+  el.innerHTML = '<span>' + (o && !observe ? '入场 ' : '参考 ') + px(lv.entry) + ' | 止损 <b class="is-dn">' + px(lv.sl) + '</b>' + (o && o.breakeven ? '（保本）' : '') + '</span>' +
+    '<span>TP1 <b class="is-up' + (o && o.hitTp1 ? ' is-hit' : '') + '">' + px(lv.tp1) + '</b> | TP2 <b class="is-up">' + px(lv.tp2) + '</b></span>';
+}
+
+// 「状态」：趋势与持仓进展；不开单的原因（波动不足、连损暂停）收起设置后也看得到
+function renderStatus(pack, observe, isXaudz) {
+  const el = $('patStatus');
+  if (!el) return;
+  // 预备与参考位在「当前订单」里已写明，这里不重复
+  const rf = pack.active || (!pack.forming && !pack.watch) ? patternWording(pack.rfSignal || pack.label || '观望等待', observe) : '';
+  const trend = isXaudz ? '' : (pack.trendLab || '震荡整理');
+  const cost = costLimitView(pack.cost);
+  const pause = lossPauseView(pack.lossPause);
+  const notes = [];
+  if (cost && cost.warn && !pack.cost.free && !pack.active) notes.push(cost.head);
+  if (pause && pause.warn) notes.push(pause.head + '，' + pause.note);
+  el.className = 'pat-val pat-lines';
+  el.title = isXaudz ? (pack.why || '') : '';
+  el.innerHTML = '<span>' + (trend ? '<b class="' + (pack.trendDir > 0 ? 'is-up' : (pack.trendDir < 0 ? 'is-dn' : 'is-muted')) + '">' + trend + '</b>' : '') +
+    (trend && rf ? ' · ' : '') + rf + '</span>' + notes.map((x) => '<span class="is-warn">' + x + '</span>').join('');
+}
+
+// 「设置」：不常改的几项收在一起；有改动时按钮上带点，悬停说明改了什么
+function renderSettings(pack, mode) {
+  const box = $('patSetBox');
+  const btn = $('btnPatternSet');
+  if (!box || !btn) return;
+  box.hidden = !state.patternSetOpen;
+  btn.setAttribute('aria-expanded', String(!!state.patternSetOpen));
+  const changed = [];
+  if (mode === 'classic' && panelAtrMult(state.tf) != null) changed.push('ATR ×' + panelAtrMult(state.tf));
+  if (pack.cost && state.patternCostFree) changed.push('已放开成本限制');
+  if (pack.lossPause && pack.lossPause.on) changed.push('已启用连损暂停');
+  btn.classList.toggle('is-custom', changed.length > 0);
+  btn.title = 'ATR 档位、成本限制、连损暂停和提示音' + (changed.length ? '\n当前改动：' + changed.join('、') : '');
+  const beep = $('btnPatternBeep');
+  if (beep) beep.setAttribute('aria-pressed', String(!!state.patternBeep));
+  renderAtrSlider(mode);
+  renderCostLimit(pack);
+  renderLossPause(pack);
+}
+import { beepAlert } from '../trade/fast.js';
 import { drawChart } from '../view/chart.js';
 import { refreshAfterInd, saveInd } from './indicator-menu.js';
 import { recordPatternSignals, settlePatternLog } from './pattern-log.js';
@@ -266,6 +379,9 @@ export function defaultPatternPos() {
   return clampPatternPos(window.innerWidth - w - pad, window.innerHeight - h - pad);
 }
 
+// 上次摆放时的面板高度
+let placedH = 0;
+
 export function applyPatternPos(persist) {
   const box = $('patternBox');
   if (!box || box.hidden) return;
@@ -277,6 +393,10 @@ export function applyPatternPos(persist) {
     box.classList.add('is-placed');
     return;
   }
+  // 展开或收起内容时底边不动，最下面的按钮不会从鼠标下跑开
+  const h = box.offsetHeight;
+  if (state.patternPos && placedH) state.patternPos = { x: state.patternPos.x, y: state.patternPos.y + placedH - h };
+  placedH = h;
   const next = state.patternPos ? clampPatternPos(state.patternPos.x, state.patternPos.y) : defaultPatternPos();
   if (state.patternPos) state.patternPos = next;
   box.style.left = next.x + 'px';
@@ -330,157 +450,25 @@ export function renderPatternPanel(klines, ticker) {
 
   const pack = getPatternPlan(klines || state.klines || [], ticker !== undefined ? ticker : state.ticker);
   recordPatternSignals(klines || state.klines || [], pack);
-  const active = pack.active;
   // 未通过回测检验的组合不显示成订单，只标方向
   const observe = !!pack.observeOnly;
-  const watch = !active ? pack.watch : null;
   const curMode = normalizePanelMode(state.patternMode);
-  const isXaudz = curMode === 'xaudz';
   document.querySelectorAll('button[data-pattern-mode]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.patternMode === curMode));
   });
-  const orderEl = $('patOrder');
-  const sessEl = $('patSession');
-  const trendEl = $('patTrend');
-  const patEl = $('patName');
-  const entryEl = $('patEntry');
-  const slEl = $('patSl');
-  const tpEl = $('patTp');
-  const multEl = $('patMult');
-  const pnlEl = $('patPnl');
-  const rfEl = $('patRf');
-  const rfLabelEl = $('patRfLabel');
-
   box.classList.remove('is-long', 'is-short', 'is-flat');
-  if (active && !observe) box.classList.add(active.dir > 0 ? 'is-long' : 'is-short');
-  else box.classList.add('is-flat');
+  box.classList.add(pack.active && !observe ? (pack.active.dir > 0 ? 'is-long' : 'is-short') : 'is-flat');
 
-  if (orderEl) {
-    orderEl.title = observe ? '该品种、周期、档位未通过离线回测检验，只作结构观察，不作开单信号。详见「回测检验」。' : '';
-    if (observe && (active || pack.forming || watch)) {
-      const dir = (active || pack.forming || watch).dir;
-      const lab = active ? '' : (pack.forming ? '预备' : (watch.kind === 'rev' ? '极值' : (dir > 0 ? '待回踩' : '待反抽')));
-      orderEl.className = 'pat-val is-warn';
-      orderEl.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>仅观察 · ' + lab + (dir > 0 ? '偏多' : '偏空');
-    } else if (active) {
-      const isLong = active.dir > 0;
-      orderEl.className = 'pat-val ' + (isLong ? 'is-up' : 'is-dn');
-      orderEl.innerHTML = '<i class="pat-dot ' + (isLong ? 'up' : 'dn') + '" aria-hidden="true"></i>' +
-        (isLong ? '多头订单' : '空头订单');
-    } else if (pack.forming) {
-      const isLong = pack.forming.dir > 0;
-      orderEl.className = 'pat-val is-warn';
-      orderEl.innerHTML = '<i class="pat-dot warn" aria-hidden="true"></i>' +
-        (isLong ? '预备多单' : '预备空单');
-    } else if (watch) {
-      const isLong = watch.dir > 0;
-      const lab = watch.kind === 'rev'
-        ? (isLong ? '极值低多参考' : '极值高空参考')
-        : (isLong ? '待回踩做多' : '待反抽做空');
-      orderEl.className = 'pat-val is-warn';
-      orderEl.innerHTML = '<i class="pat-dot warn" aria-hidden="true"></i>' + lab;
-    } else {
-      orderEl.className = 'pat-val is-muted';
-      orderEl.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>观望中';
-    }
-  }
-
-  if (sessEl) {
-    sessEl.textContent = (pack.session && pack.session.name) || '亚盘';
-  }
-
-  if (trendEl) {
-    trendEl.textContent = pack.trendLab || (isXaudz ? '--' : '震荡整理');
-    trendEl.className = 'pat-val ' + (pack.trendDir > 0 ? 'is-up' : (pack.trendDir < 0 ? 'is-dn' : 'is-muted'));
-  }
-
-  if (patEl) {
-    if (active && active.pattern) {
-      patEl.textContent = active.pattern.name;
-      patEl.className = 'pat-val ' + (active.dir > 0 ? 'is-up' : 'is-dn');
-    } else if (pack.forming) {
-      patEl.textContent = pack.forming.name + '（形成中）';
-      patEl.className = 'pat-val is-warn';
-    } else {
-      patEl.textContent = '等待形态';
-      patEl.className = 'pat-val is-muted';
-    }
-  }
-
-  const planLv = active || watch;
-  if (entryEl) {
-    entryEl.textContent = planLv ? ((watch || observe ? '参考 ' : '') + px(planLv.entry)) : '--';
-  }
-
-  if (slEl) {
-    if (active) {
-      slEl.textContent = px(active.sl) + (active.breakeven ? '（已保本）' : '');
-      slEl.className = 'pat-val num ' + (active.breakeven ? 'is-up' : 'is-dn');
-    } else if (watch) {
-      slEl.textContent = px(watch.sl);
-      slEl.className = 'pat-val num is-dn';
-    } else {
-      slEl.textContent = '--';
-      slEl.className = 'pat-val num is-dn';
-    }
-  }
-
-  if (tpEl) {
-    if (planLv) {
-      const tp1Cls = active && active.hitTp1 ? 'pat-tp-hit' : '';
-      tpEl.innerHTML =
-        '<span class="pat-tp-item ' + tp1Cls + '">🎯 TP1: ' + px(planLv.tp1) + '</span>' +
-        '<span class="pat-tp-sep">|</span>' +
-        '<span class="pat-tp-item">🎯 TP2: ' + px(planLv.tp2) + '</span>';
-    } else {
-      tpEl.textContent = '--';
-    }
-  }
-
-  if (multEl) {
-    multEl.textContent = pack.multText || (isXaudz ? '--' : 'SL×1.5 | TP1×1.5 | TP2×3.45');
-  }
-
-  renderShape(klines || state.klines || [], pack);
-  renderLevels(klines || state.klines || []);
-  renderH1Signal(ticker !== undefined ? ticker : state.ticker);
+  renderOrder(pack, observe);
+  renderPoints(pack, observe);
+  renderStatus(pack, observe, curMode === 'xaudz');
   renderStats(pack.stats);
-  renderAtrSlider(curMode);
-  renderCostLimit(pack);
   renderVerdict(curMode, pack);
+  renderTfSignals(ticker !== undefined ? ticker : state.ticker);
   renderNowSignal();
-
-  if (pnlEl) {
-    if (active && pack.pnlPct != null && pack.pnlPts != null) {
-      const pct = pack.pnlPct;
-      const pts = pack.pnlPts;
-      const nearZero = Math.abs(pct) < 0.005;
-      pnlEl.className = 'pat-val num ' + (pts > 0 ? 'is-up' : (pts < 0 ? 'is-dn' : 'is-up'));
-      if (nearZero) {
-        pnlEl.textContent = '0%';
-      } else {
-        const sign = pct > 0 ? '+' : '';
-        const ptSign = pts > 0 ? '+' : '';
-        pnlEl.textContent = sign + pct.toFixed(2) + '% (' + ptSign + px(pts) + ')';
-      }
-    } else {
-      pnlEl.className = 'pat-val num is-muted';
-      pnlEl.textContent = '0%';
-    }
-  }
-
-  if (rfLabelEl) {
-    rfLabelEl.textContent = isXaudz ? '反推版状态' : 'RF 信号';
-  }
-  if (rfEl) {
-    rfEl.textContent = patternWording(
-      isXaudz ? (pack.rfSignal || pack.label || '观望等待') : (pack.rfSignal || '观望等待'), observe);
-    rfEl.title = isXaudz ? (pack.why || '') : '';
-    rfEl.className = 'pat-val ' + (
-      active && active.hitTp1 ? 'is-up'
-        : (pack.forming ? 'is-warn' : 'is-muted')
-    );
-  }
+  renderLevels(klines || state.klines || []);
+  renderShape(klines || state.klines || [], pack);
+  renderSettings(pack, curMode);
 
   if (!state.patternDrag) applyPatternPos(false);
 }
@@ -545,14 +533,12 @@ export function bindPatternFloat() {
   const shapeBtn = $('btnPatternShape');
   if (shapeBtn) {
     shapeBtn.addEventListener('click', () => {
-      // 面板收起时点击视为想看分析，直接展开
-      state.patternShapeOpen = state.patternCollapsed ? true : !state.patternShapeOpen;
-      state.patternCollapsed = false;
+      state.patternShapeOpen = !state.patternShapeOpen;
       renderPatternPanel(barsForChart(), state.ticker);
     });
   }
 
-  bindNowSignal();
+  bindNowSignal(() => applyPatternPos(false));
 
   document.querySelectorAll('button[data-pattern-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -597,10 +583,39 @@ export function bindPatternFloat() {
     });
   }
 
+  const setBtn = $('btnPatternSet');
+  if (setBtn) {
+    setBtn.addEventListener('click', () => {
+      state.patternSetOpen = !state.patternSetOpen;
+      renderPatternPanel(barsForChart(), state.ticker);
+    });
+  }
+
+  const beepBtn = $('btnPatternBeep');
+  if (beepBtn) {
+    beepBtn.addEventListener('click', () => {
+      state.patternBeep = !state.patternBeep;
+      saveInd();
+      renderPatternPanel(barsForChart(), state.ticker);
+      beepAlert('ready', state.patternBeep);
+    });
+  }
+
+  const pauseBtn = $('btnPatternPause');
+  if (pauseBtn) {
+    pauseBtn.addEventListener('click', () => {
+      state.patternLossPause = !state.patternLossPause;
+      saveInd();
+      recalcPatternPlan({ fetch: false });
+    });
+  }
+
   if (foldBtn) {
     foldBtn.addEventListener('click', () => {
       state.patternCollapsed = !state.patternCollapsed;
       syncPatternFoldUi();
+      // 收起整个面板时改为标题栏不动
+      placedH = 0;
       if (!state.patternDrag) applyPatternPos(false);
     });
   }

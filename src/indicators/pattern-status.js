@@ -1,5 +1,3 @@
-import { pad2, px } from '../core/format.js';
-import { tzParts } from '../core/session.js';
 import { patternValidationFor } from './pattern-validation.js';
 
 // 只有离线回测判为「通过」的 品种 × 周期 × 档位 才按开单信号显示；
@@ -17,33 +15,13 @@ export function costLimitView(cost) {
   return cost.low ? { warn: true, head: '波动不足，暂不开单', nums: nums } : { warn: false, head: '波动达标', nums: nums };
 }
 
-function bjStamp(sec) {
-  const p = tzParts('Asia/Shanghai', new Date(sec * 1000));
-  return pad2(p.mo) + '-' + pad2(p.d) + ' ' + pad2(p.h) + ':' + pad2(p.mi);
-}
-
-// 把 1 小时计划整理成面板要显示的几段文字；plan 为 null（该品种没有 1h 规则）时返回 null
-export function h1SignalView(plan) {
-  if (!plan) return null;
-  const observe = !!plan.observeOnly;
-  const o = plan.liveActive || plan.active;
-  if (o && o.status !== 'open') {
-    const end = { sl: '已止损', be: '已保本离场', tp2: '已达 TP2' }[o.status] || '已离场';
-    return { dir: 0, observe: observe, head: (observe ? (o.dir > 0 ? '偏多' : '偏空') : (o.dir > 0 ? '多头' : '空头')) + end + ' · 等待新信号', levels: null };
-  }
-  if (!o) {
-    const why = plan.ok ? patternWording(plan.rfSignal || '观望等待', observe) : '等待 1 小时数据';
-    return { dir: 0, observe: observe, head: why, levels: null };
-  }
-  const side = observe ? ('仅观察 · ' + (o.dir > 0 ? '偏多' : '偏空')) : (o.dir > 0 ? '多头' : '空头');
-  return {
-    dir: o.dir,
-    observe: observe,
-    head: side + ' · ' + o.pattern.name + (o.hitTp1 ? ' · 已触 TP1' : ''),
-    // 信号在 1 小时 K 收盘时确认，所以时间取收盘时刻
-    when: bjStamp(o.t + 3600),
-    levels: { entry: px(o.entry), sl: px(o.sl) + (o.breakeven ? '（保本）' : ''), tp1: px(o.tp1), tp2: px(o.tp2), hitTp1: !!o.hitTp1 },
-  };
+// 面板「连损暂停」一行的文字；只有 1 分经典档有这个开关，其它返回 null
+export function lossPauseView(p) {
+  if (!p) return null;
+  const rule = '同向连损 ' + p.losses + ' 次停 ' + p.bars + ' 根';
+  if (!p.on) return { warn: false, head: '未启用', note: rule };
+  if (!p.dir) return { warn: false, head: '已启用', note: rule };
+  return { warn: true, head: (p.dir > 0 ? '偏多' : '偏空') + '暂停中', note: '还剩 ' + p.left + ' 根' };
 }
 
 // 仅观察时去掉下单措辞：做多 / 做空 → 偏多 / 偏空，持有 → 跟踪，开仓价 → 参考价

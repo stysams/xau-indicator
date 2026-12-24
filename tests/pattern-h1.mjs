@@ -1,5 +1,6 @@
 // 黄金 1 小时形态开单：日线切日口径、只顺日线、固定止损倍数、无未来函数、缺日线不出信号
-import { computePatternPlan, getH1Signal, getPatternPlan, liveOrder, patternH1Cfg } from '../src/indicators/pattern.js';
+import { computePatternPlan, getPatternPlan, liveOrder, patternH1Cfg } from '../src/indicators/pattern.js';
+import { getTfSignal } from '../src/indicators/pattern-tf.js';
 import { H1_DAILY_MIN, dailyFromHourly, dailyTrendDirs, detectH1Breakout, isHourlyBars, nyDayOpen } from '../src/indicators/pattern-h1.js';
 import { MARKETS, state } from '../src/state.js';
 import { approx, assert } from './_lib/assert.mjs';
@@ -119,19 +120,19 @@ state.tf = '1h';
     state.tf = '1h';
     const want = computePatternPlan(h1, null, Date.now(), mode === 'xaudz' ? 'classic' : mode, { daily });
     state.tf = '1m';
-    const got = getH1Signal(null);
+    const got = getTfSignal('1h', null);
     assert(state.tf === '1m', '读取后应还原当前周期');
     assert(got.history.length === want.history.length && (got.active && got.active.id) === (want.active && want.active.id), mode + ' 应与 1h 图一致');
     assert(got.history.length > 0, mode + ' 应有历史单可比');
   }
   state.patternMode = 'classic';
-  assert(getH1Signal(null) === getH1Signal(null), '输入不变时应复用缓存');
+  assert(getTfSignal('1h', null) === getTfSignal('1h', null), '输入不变时应复用缓存');
   state.mtf = { '1h': h1, '1d': [] };
-  assert(getH1Signal(null).rfSignal === '等待日线数据', '日线未到时说明原因');
+  assert(getTfSignal('1h', null).rfSignal === '等待日线数据', '日线未到时说明原因');
   state.mtf = {};
-  assert(getH1Signal(null).ok === false && state.tf === '1m', '1h 未到时不报错');
+  assert(getTfSignal('1h', null).ok === false && state.tf === '1m', '1h 未到时不报错');
   state.mkt = 'eth';
-  assert(getH1Signal(null) === null, 'ETH 没有 1h 规则');
+  assert(getTfSignal('1h', null) === null, 'ETH 没有 1h 规则');
   state.mkt = 'xau';
 }
 

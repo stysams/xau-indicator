@@ -1,9 +1,10 @@
 import { AVERAGE_TFS } from '../indicators/moving-average.js';
+import { signalDepth, signalTfs } from '../indicators/pattern-tf.js';
 import { mtfLadder } from '../judge/votes.js';
 import { deriveTicker, mergeTicker } from './derive.js';
 import { barsReady, ensureBars } from './kstore.js';
 import { barsForChart, upsertBar } from './rest.js';
-import { $, FAST_LIMIT, MTF_LIMIT, mkt, state } from '../state.js';
+import { $, FAST_LIMIT, mkt, state } from '../state.js';
 import { applyTickBar, replayFastHistory } from '../trade/fast.js';
 import { openLogTfs } from '../ui/pattern-log.js';
 import { banner, render, renderHeavy, renderQuote, scheduleChart } from '../view/panels.js';
@@ -69,18 +70,19 @@ export async function loadMain(force) {
   }
 }
 
-// 当前页面用得到的周期。4 小时、3 分只有大周期对照、均线选了或有未结束的点位记录才需要
+// 当前页面用得到的周期。4 小时、3 分只有大周期对照、均线选了、形态面板要列信号或有未结束的点位记录才需要
 export function neededTfs() {
   const need = new Set(['1m', '5m', '15m', '1h', '1d']);
   mtfLadder(state.tf).forEach((x) => { if (x.id !== '10s') need.add(x.id); });
   (state.averageLines || []).forEach((line) => need.add(line.tf));
   openLogTfs().forEach((tf) => need.add(tf));
+  signalTfs().forEach((tf) => need.add(tf));
   return AVERAGE_TFS.filter((tf) => need.has(tf));
 }
 
 async function loadOneMtf(tf, force) {
   try {
-    const bars = await ensureBars(tf, MTF_LIMIT, force);
+    const bars = await ensureBars(tf, signalDepth(tf), force);
     return !!(bars && bars.length);
   } catch (e) { /* 该周期由下一轮检查补拉 */ }
   return false;
@@ -90,7 +92,7 @@ async function loadOneMtf(tf, force) {
 export async function loadMtf(force) {
   const all = force === true;
   const reqId = state.reqId;
-  const lack = neededTfs().filter((tf) => all || !barsReady(tf, MTF_LIMIT));
+  const lack = neededTfs().filter((tf) => all || !barsReady(tf, signalDepth(tf)));
   if (!lack.length) return;
   // 4h / 1d 要等第一批全部回来再发：实测提前发日线，首屏容易触发接口限流
   const slow = lack.filter((tf) => tf === '4h' || tf === '1d');

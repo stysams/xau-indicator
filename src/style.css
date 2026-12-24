@@ -2161,7 +2161,7 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
   color: var(--accent);
 }
 .pat-btn:focus-visible, .pat-mode-seg button:focus-visible,
-.pat-now-btn:focus-visible, .log-del:focus-visible {
+.log-del:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -2192,7 +2192,6 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
   grid-template-columns: 92px minmax(0, 1fr);
   border-bottom: 1px solid var(--pat-line);
 }
-.pat-row:last-child { border-bottom: 0; }
 .pat-row[hidden] { display: none; }
 .pat-key {
   display: flex;
@@ -2218,15 +2217,12 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 }
 .pat-val.is-up { color: var(--pat-up); }
 .pat-val.is-dn { color: var(--pat-dn); }
-.pat-val.is-cyan { color: var(--pat-accent); }
-.pat-val.is-amber { color: var(--pat-warn); font-size: 11.5px; }
-.pat-val.is-gold {
-  color: var(--pat-warn);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .pat-val.is-warn { color: var(--pat-warn); }
-.pat-val.pat-stat { font-size: 11.5px; cursor: help; }
+.pat-val :is(span, b).is-up { color: var(--pat-up); }
+.pat-val :is(span, b).is-dn { color: var(--pat-dn); }
+.pat-val :is(span, b).is-warn { color: var(--pat-warn); }
+.pat-val :is(span, b).is-muted { color: var(--pat-muted); font-weight: 600; }
+.pat-stat { cursor: help; }
 .pat-val.is-muted { color: var(--pat-muted); font-weight: 600; }
 .pat-dot {
   width: 9px;
@@ -2239,18 +2235,57 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .pat-dot.dn { background: var(--pat-dn); box-shadow: 0 0 0 2.5px var(--down-soft); }
 .pat-dot.warn { background: var(--warn); }
 .pat-dot.flat { background: var(--ink-3); }
-.pat-tp {
-  font-size: 11.5px;
-  gap: 4px;
-}
-.pat-val.pat-h1 {
+/* 点位、状态、表现：一格里放两行 */
+.pat-val.pat-lines {
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 2px;
+  min-height: 42px;
   font-size: 11.5px;
+  font-weight: 600;
+}
+.pat-lines > span { white-space: nowrap; }
+.pat-val .is-hit, .pat-tf .is-hit { text-decoration: underline; text-underline-offset: 2px; }
+
+/* 大周期信号：每个周期一行，占满整个面板宽 */
+.pat-tf { border-bottom: 1px solid var(--pat-line); padding: 4px 0; font-size: 11.5px; }
+.pat-tf[hidden] { display: none; }
+.pat-tf-row {
+  display: grid;
+  grid-template-columns: 38px minmax(86px, 1.3fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  text-align: right;
+  font-weight: 600;
   cursor: help;
 }
-.pat-btn[aria-expanded="true"]#btnPatternShape {
+.pat-tf-row > :nth-child(-n + 2) { text-align: left; }
+.pat-tf-head { color: var(--pat-muted); font-size: 11px; cursor: default; }
+.pat-tf-name { color: var(--ink-2); }
+.pat-tf-side { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 700; }
+.pat-tf-side.up { color: var(--pat-up); }
+.pat-tf-side.dn { color: var(--pat-dn); }
+.pat-tf-side.warn { color: var(--pat-warn); }
+.pat-tf-side.flat { color: var(--pat-muted); font-weight: 600; }
+.pat-tf-side .pat-dot { width: 7px; height: 7px; }
+.pat-tf-side b {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--pat-warn);
+  color: var(--pat-bg);
+  font-size: 10px;
+  line-height: 1.2;
+}
+.pat-tf-row.is-fresh { background: color-mix(in srgb, var(--pat-warn) 16%, transparent); }
+
+/* 工具按钮：放在最下面，展开的内容插在上方，面板贴底时按钮不会从鼠标下跑开 */
+.pat-tools { display: flex; gap: 5px; padding: 7px 8px; }
+.pat-tools .pat-btn { flex: 1 1 auto; min-height: 28px; font-size: 11.5px; }
+.pat-btn.is-custom::after { content: '•'; margin-left: 3px; color: var(--pat-warn); }
+.pat-key-close { flex-direction: column; gap: 5px; }
+
+.pat-tools .pat-btn[aria-expanded="true"] {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent);
@@ -2277,14 +2312,6 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .pat-shape .up { color: var(--pat-up); }
 .pat-shape .dn { color: var(--pat-dn); }
 .pat-shape .flat { color: var(--pat-ink); }
-.pat-h1-head { display: inline-flex; align-items: center; gap: 5px; }
-.pat-h1-line { color: var(--pat-ink); font-weight: 600; white-space: nowrap; }
-.pat-h1-line .pat-tp-hit { text-decoration: underline; }
-.pat-tp-item { white-space: nowrap; }
-.pat-tp-item.pat-tp-hit {
-  text-decoration: underline;
-}
-.pat-tp-sep { color: var(--ink-3); }
 .pat-mode-val { padding: 4px 8px; }
 .pat-mode-seg {
   display: inline-grid;
@@ -2329,32 +2356,8 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .pat-atr output.is-custom { color: var(--pat-warn); }
 .pat-btn:disabled { opacity: .45; cursor: default; }
 
-/* 当前信号与点位记录 */
-.pat-now-row .pat-key { padding: 6px; }
-.pat-now-btn {
-  appearance: none;
-  width: 100%;
-  min-height: 30px;
-  border: 0;
-  border-radius: 7px;
-  background: var(--pat-fill);
-  color: var(--on-accent);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.pat-now-btn:hover { background: color-mix(in srgb, var(--pat-fill) 88%, #000000); }
-.pat-now-btn:active { transform: translateY(1px); }
-.pat-now-btn.pat-toggle[aria-pressed="false"] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, var(--border));
-  color: var(--pat-ink);
-}
-.pat-now-btn.pat-toggle[aria-pressed="false"]:hover { background: color-mix(in srgb, var(--pat-fill, var(--accent)) 45%, transparent); }
-/* 开关前后行高不变，按钮不会从鼠标下跑开 */
+/* 当前信号与支压点位的结果 */
 .pat-val.pat-levels {
-  min-height: 64px;
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 2px;
@@ -2366,9 +2369,7 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .pat-levels .up { color: var(--pat-up); }
 .pat-levels .dn { color: var(--pat-dn); }
 .pat-levels small { font-size: 11px; color: var(--pat-muted); }
-/* 预留出结果的高度：面板默认贴底，行高一变整块上移，按钮会从鼠标下跑开 */
 .pat-val.pat-now {
-  min-height: 86px;
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 2px;
