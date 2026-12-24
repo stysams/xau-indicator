@@ -581,8 +581,8 @@ try {
         <div class="pat-row">
           <div class="pat-key">点位记录</div>
           <div class="pat-val pat-log-bar">
-            <span id="patLogCount">0 条</span>
-            <button type="button" class="pat-btn" id="btnPatternLog" aria-haspopup="dialog" title="在弹窗里查看当前品种保存过的点位">查看记录</button>
+            <span id="patLogCount">形态 0 · 当前 0</span>
+            <button type="button" class="pat-btn" id="btnPatternLog" aria-haspopup="dialog" title="在弹窗里查看当前品种的点位记录：形态信号自动记录并跟踪先到止损还是 TP1，「当前信号」由点击按钮保存">查看记录</button>
           </div>
         </div>
         <div class="pat-row pat-now-row">
@@ -669,6 +669,10 @@ try {
           <h2 id="patLogTitle">点位记录</h2>
           <p class="log-sub" id="patLogSub"></p>
         </div>
+        <div class="seg log-tabs" role="group" aria-label="记录类型">
+          <button type="button" data-log-view="auto" aria-pressed="true" title="形态开单自动记录的信号，附先到止损还是 TP1">形态信号</button>
+          <button type="button" data-log-view="now" aria-pressed="false" title="点「当前信号」按钮保存的点位">当前信号</button>
+        </div>
         <div class="log-actions">
           <button type="button" class="btn" id="btnPatternLogClear">清空</button>
           <button type="button" class="btn" id="btnPatternLogClose" autofocus>关闭</button>
@@ -677,11 +681,11 @@ try {
       <div class="log-body">
         <table id="patLogTable">
           <thead>
-            <tr><th>时间</th><th>方向</th><th>周期 · 档位</th><th>入场</th><th>止损</th><th>TP1</th><th>TP2</th><th><span class="log-sr">操作</span></th></tr>
+            <tr><th>时间</th><th>方向</th><th>周期 · 档位</th><th>入场</th><th>止损</th><th>TP1</th><th>TP2</th><th id="patLogResHead">结果</th><th><span class="log-sr">操作</span></th></tr>
           </thead>
           <tbody id="patLogList"></tbody>
         </table>
-        <p class="sim-empty" id="patLogEmpty">还没有记录。点形态开单面板里的「当前信号」，点位会存到这里。</p>
+        <p class="sim-empty" id="patLogEmpty"></p>
       </div>
     </div>
   </dialog>

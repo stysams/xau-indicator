@@ -2394,7 +2394,7 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .log-dlg {
   margin: auto;
   padding: 0;
-  width: min(680px, calc(100vw - 24px));
+  width: min(740px, calc(100vw - 24px));
   height: min(460px, calc(100dvh - 48px));
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -2407,6 +2407,8 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .log-panel { display: flex; flex-direction: column; height: 100%; }
 .log-sub { margin-top: 3px; font-size: 12px; color: var(--ink-2); }
 .log-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.log-tabs { flex-shrink: 0; margin-left: auto; }
+.log-tabs button[aria-pressed="true"] { background: var(--pat-fill); }
 .log-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -2423,6 +2425,9 @@ html[data-color="cn"] :is(.pat-panel, .log-dlg) {
 .log-body td:nth-child(-n + 3) { font-family: var(--font); }
 .log-body td:nth-child(2) { font-weight: 750; }
 .log-body .sim-empty { color: var(--ink-2); }
+.log-body td small { display: block; font-size: 11px; font-weight: 500; color: var(--ink-2); }
+.log-body .log-res { font-family: var(--font); font-weight: 750; }
+.log-body .log-res.is-open { color: var(--ink-2); font-weight: 600; }
 .log-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .log-del {
   appearance: none;
@@ -3751,8 +3756,12 @@ td.dn { color: var(--down); }
     border-radius: 0;
     border-left: 0;
   }
-  /* 窄屏放不下八列，每条记录改排成三行 */
+  /* 窄屏放不下整行，每条记录改排成几行 */
   .log-dlg { height: min(560px, calc(100dvh - 48px)); }
+  .log-dlg .sim-head { flex-wrap: wrap; }
+  .log-dlg .sim-head > div:first-child { flex: 1 1 0; min-width: 0; }
+  .log-tabs { order: 1; flex: 1 1 100%; margin-left: 0; }
+  .log-tabs button { flex: 1 1 0; }
   .log-body thead { display: none; }
   .log-body table, .log-body tbody { display: block; }
   .log-body tr {
@@ -3764,9 +3773,12 @@ td.dn { color: var(--down); }
   .log-body tbody tr:first-child { border-top: 0; }
   .log-body td { padding: 2px 6px 2px 0; }
   .log-body td:nth-child(3) { color: var(--ink-2); }
-  .log-body td:nth-child(8) { grid-area: 1 / 4; padding-right: 0; }
+  .log-body td:last-child { grid-area: 1 / 4; padding-right: 0; }
   .log-body td[data-k] { text-align: left; grid-column: span 2; }
   .log-body td[data-k]::before { content: attr(data-k) " "; color: var(--ink-2); font-family: var(--font); }
+  .log-body td.log-res { grid-column: 1 / -1; }
+  .log-body td.log-res::before { font-weight: 500; }
+  .log-body td.log-res small { display: inline; margin-left: 6px; }
   .log-del { width: 44px; min-height: 44px; }
   .fast {
     position: static;

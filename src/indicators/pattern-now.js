@@ -8,6 +8,7 @@ import { TREND_MIN_BARS, analyzeTrend } from './pattern-trend.js';
 // 不进入近端期望 / 胜率、模拟订单和离线回测结论。
 export const NOW_HIST_MAX = 50;
 export const NOW_TF_LABEL = { '10s': '10秒', '1m': '1分', '3m': '3分', '5m': '5分', '15m': '15分', '1h': '1时', '4h': '4时', '1d': '1日' };
+export const NOW_MODE_LABEL = { classic: '经典', safe: '防追顶', strict: '稳健', xaudz: 'xaudz' };
 
 // 切换周期后新 K 线到达前，图上还是旧周期的数据；按最近的最小间隔认出来（日线遇夏令时会差 1 小时，留余量）
 export function barsMatchTf(klines, tf) {

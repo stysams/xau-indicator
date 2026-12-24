@@ -216,6 +216,7 @@ function renderVerdict(mode, pack) {
 }
 import { drawChart } from '../view/chart.js';
 import { refreshAfterInd, saveInd } from './indicator-menu.js';
+import { recordPatternSignals, settlePatternLog } from './pattern-log.js';
 import { bindNowSignal, renderNowSignal } from './pattern-now.js';
 
 export const PATTERN_POS_KEY = 'gold-minute-pattern-pos';
@@ -318,6 +319,7 @@ function syncPatternFoldUi() {
 export function renderPatternPanel(klines, ticker) {
   const box = $('patternBox');
   if (!box) return;
+  settlePatternLog();
   if (!state.ind.pattern) {
     box.hidden = true;
     box.classList.remove('is-placed');
@@ -327,6 +329,7 @@ export function renderPatternPanel(klines, ticker) {
   syncPatternFoldUi();
 
   const pack = getPatternPlan(klines || state.klines || [], ticker !== undefined ? ticker : state.ticker);
+  recordPatternSignals(klines || state.klines || [], pack);
   const active = pack.active;
   // 未通过回测检验的组合不显示成订单，只标方向
   const observe = !!pack.observeOnly;

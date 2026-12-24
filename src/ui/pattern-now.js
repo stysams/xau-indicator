@@ -1,12 +1,13 @@
 import { pbClosedEnd } from '../core/bars.js';
 import { pad2, px } from '../core/format.js';
 import { getPatternPlan, normalizePatternMode, panelAtrMult } from '../indicators/pattern.js';
-import { NOW_HIST_MAX, NOW_TF_LABEL, barsMatchTf, computeNowSignal, normalizeNowRecord } from '../indicators/pattern-now.js';
+import { LOG_MAX, logId } from '../indicators/pattern-log.js';
+import { NOW_HIST_MAX, NOW_MODE_LABEL, NOW_TF_LABEL, barsMatchTf, computeNowSignal, normalizeNowRecord } from '../indicators/pattern-now.js';
 import { TREND_MIN_BARS } from '../indicators/pattern-trend.js';
 import { barsForChart } from '../net/rest.js';
 import { $, isMarketOpen, mkt, state } from '../state.js';
+import { clearLogRecords, logRecords, logRowHtml, removeLogRecord } from './pattern-log.js';
 
-const MODE_LABEL = { classic: '经典', safe: '防追顶', strict: '稳健', xaudz: 'xaudz' };
 const HINT = '点左侧按钮，按当前盘面给出多空方向';
 const TITLE = '六项投票定方向：均线、高低点、近 20 根、力度、趋势方向、形态单方向；打平时看收盘在 EMA20 哪一侧。\n' +
   '入场取点击时的最新价，止损止盈沿用当前档位的倍数。只存点位，不计入近端期望、近端胜率和模拟交易。\n' +
@@ -17,6 +18,9 @@ const TITLE = '六项投票定方向：均线、高低点、近 20 根、力度�
 let store = { mkt: '', list: [] };
 let view = { rec: null, mkt: '', msg: '' };
 let drawnKey = '';
+// 弹窗当前看哪一类：auto 为自动记录的形态信号，now 为点「当前信号」存的点位
+let logView = 'auto';
+let logKey = '';
 
 const storeKey = () => 'gold-minute-pattern-now-' + state.mkt;
 
@@ -60,7 +64,7 @@ function resultHtml(r, note) {
 
 function rowHtml(r) {
   return '<tr><td>' + stamp(r.at) + '</td><td class="' + sideCls(r) + '">' + sideText(r) + '</td>' +
-    '<td>' + NOW_TF_LABEL[r.tf] + ' · ' + MODE_LABEL[r.mode] + (r.atr ? ' ×' + r.atr : '') + '</td>' +
+    '<td>' + NOW_TF_LABEL[r.tf] + ' · ' + NOW_MODE_LABEL[r.mode] + (r.atr ? ' ×' + r.atr : '') + '</td>' +
     [['入场', r.entry], ['止损', r.sl], ['TP1', r.tp1], ['TP2', r.tp2]]
       .map((x) => '<td data-k="' + x[0] + '">' + px(x[1]) + '</td>').join('') +
     '<td><button type="button" class="log-del" data-now-del="' + r.at + '" title="删除这条记录" aria-label="删除 ' + stamp(r.at) + ' 的记录">×</button></td></tr>';
@@ -81,6 +85,8 @@ export function renderNowSignal() {
   const out = $('patNow');
   if (!out) return;
   const recs = records();
+  const autoN = logRecords().length;
+  if ($('patLogDlg').open && logKey !== logViewKey()) renderLogDialog();
   // 换了品种、周期、档位或 ATR 倍数后，上一次的结果不再代表当前图，只留在记录里
   const mode = normalizePatternMode(state.patternMode);
   const atr = mode === 'classic' ? panelAtrMult(state.tf) : null;
@@ -88,7 +94,7 @@ export function renderNowSignal() {
   // 拦下点击的原因解除后（恢复行情、开盘、K 线到齐）提示随之消失
   if (!view.rec && view.msg) view.msg = blockedReason(barsForChart());
   const lastAt = recs.length ? recs[recs.length - 1].at : 0;
-  const key = [state.mkt, recs.length, lastAt, view.rec ? view.rec.at : 0, view.msg].join('|');
+  const key = [state.mkt, autoN, recs.length, lastAt, view.rec ? view.rec.at : 0, view.msg].join('|');
   if (key === drawnKey) return;
   drawnKey = key;
 
@@ -96,16 +102,42 @@ export function renderNowSignal() {
   out.title = TITLE;
   if (view.rec) out.innerHTML = resultHtml(view.rec, view.msg);
   else out.textContent = view.msg || HINT;
-  $('patLogCount').textContent = recs.length + ' 条';
+  $('patLogCount').textContent = '形态 ' + autoN + ' · 当前 ' + recs.length;
+}
+
+const LOG_VIEWS = {
+  auto: {
+    records: logRecords, row: logRowHtml, max: LOG_MAX, note: '按 K 线收盘判断先到止损还是 TP1',
+    empty: '还没有记录。形态开单面板打开时，当前持有的单和之后新出的信号会自动存到这里，打开之前的历史信号不补记。',
+    clear: '清空当前品种的全部形态信号记录？清空后无法恢复。',
+  },
+  now: {
+    records: records, row: rowHtml, max: NOW_HIST_MAX, note: '不计入任何统计',
+    empty: '还没有记录。点形态开单面板里的「当前信号」，点位会存到这里。',
+    clear: '清空当前品种的全部「当前信号」记录？清空后无法恢复。',
+  },
+};
+
+// 弹窗开着时，有新信号或出了结果才重画
+function logViewKey() {
+  const ids = LOG_VIEWS[logView].records().map((r) => (logView === 'auto' ? logId(r) + r.result + r.gap : r.at));
+  return [state.mkt, logView].concat(ids).join('|');
 }
 
 function renderLogDialog() {
-  const recs = records();
-  $('patLogSub').textContent = mkt().name + ' · ' + recs.length + ' 条，最多保留 ' + NOW_HIST_MAX + ' 条 · 不计入任何统计';
+  const v = LOG_VIEWS[logView];
+  const recs = v.records();
+  logKey = logViewKey();
+  document.querySelectorAll('button[data-log-view]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.logView === logView));
+  });
+  $('patLogSub').textContent = mkt().name + ' · ' + recs.length + ' 条，最多保留 ' + v.max + ' 条 · ' + v.note;
   $('btnPatternLogClear').disabled = !recs.length;
   $('patLogTable').hidden = !recs.length;
+  $('patLogResHead').hidden = logView !== 'auto';
   $('patLogEmpty').hidden = recs.length > 0;
-  $('patLogList').innerHTML = recs.map(rowHtml).reverse().join('');
+  $('patLogEmpty').textContent = v.empty;
+  $('patLogList').innerHTML = recs.map(v.row).reverse().join('');
 }
 
 function takeNowSignal() {
@@ -133,6 +165,7 @@ export function bindNowSignal() {
   });
   $('btnPatternLog').addEventListener('click', () => {
     records(true);
+    logRecords(true);
     refreshLog();
     dlg.showModal();
   });
@@ -140,23 +173,35 @@ export function bindNowSignal() {
   dlg.addEventListener('click', (e) => {
     if (e.target === dlg) dlg.close();
   });
+  document.querySelectorAll('button[data-log-view]').forEach((b) => {
+    b.addEventListener('click', () => {
+      logView = b.dataset.logView;
+      renderLogDialog();
+    });
+  });
   $('btnPatternLogClear').addEventListener('click', () => {
-    if (!window.confirm('清空当前品种的全部点位记录？清空后无法恢复。')) return;
-    setRecords([]);
-    view.rec = null;
+    if (!window.confirm(LOG_VIEWS[logView].clear)) return;
+    if (logView === 'auto') clearLogRecords();
+    else {
+      setRecords([]);
+      view.rec = null;
+    }
     refreshLog();
     $('btnPatternLogClose').focus();
   });
   $('patLogList').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-now-del]');
+    const btn = e.target.closest('.log-del');
     if (!btn) return;
-    const at = Number(btn.dataset.nowDel);
     const row = btn.closest('tr').rowIndex - 1;
-    setRecords(records(true).filter((r) => r.at !== at));
-    if (view.rec && view.rec.at === at) view.rec = null;
+    if (btn.dataset.logDel) removeLogRecord(btn.dataset.logDel);
+    else {
+      const at = Number(btn.dataset.nowDel);
+      setRecords(records(true).filter((r) => r.at !== at));
+      if (view.rec && view.rec.at === at) view.rec = null;
+    }
     refreshLog();
     // 整表重画后焦点会丢，移到补上来的那一行，方便连续删除
-    const left = $('patLogList').querySelectorAll('[data-now-del]');
+    const left = $('patLogList').querySelectorAll('.log-del');
     (left[Math.min(row, left.length - 1)] || $('btnPatternLogClose')).focus();
   });
 }
