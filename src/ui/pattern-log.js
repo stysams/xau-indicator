@@ -1,6 +1,6 @@
 import { tfSpanMs } from '../core/bars.js';
 import { fmtHm, fmtHms, fmtMd, px } from '../core/format.js';
-import { LOG_MAX, logCutoff, logId, makeLogRecord, normalizeLogRecord, ordersToLog, settleLogRecord } from '../indicators/pattern-log.js';
+import { LOG_MAX, logCutoff, logId, logPoints, makeLogRecord, normalizeLogRecord, ordersToLog, settleLogRecord } from '../indicators/pattern-log.js';
 import { NOW_MODE_LABEL, NOW_TF_LABEL, barsMatchTf } from '../indicators/pattern-now.js';
 import { state } from '../state.js';
 
@@ -95,12 +95,15 @@ const RESULT = {
   gap: { text: '未跟踪到', cls: 'is-open', title: '页面关闭或断线太久，已加载的 K 线分不清先到哪一边' },
 };
 
+const PTS_TITLE = '入场到先触及的 TP1 或止损的价差，盈利为正、止损为负。未扣点差成本，也不算 TP1 之后余仓的盈亏';
+
 const stamp = (sec, tf) => fmtMd(sec) + ' ' + (tf === '10s' ? fmtHms(sec) : fmtHm(sec));
 
 export function logRowHtml(r) {
   const at = stamp(r.t + tfSpanMs(r.tf) / 1000, r.tf);
   const side = r.dir > 0 ? (r.observe ? '偏多' : '做多') : (r.observe ? '偏空' : '做空');
   const res = RESULT[r.result || (r.gap ? 'gap' : 'open')];
+  const pts = logPoints(r);
   return '<tr><td title="' + stamp(r.t, r.tf) + ' 开盘的 K 线，收盘时确认">' + at + '</td>' +
     '<td class="' + (r.dir > 0 ? 'up' : 'dn') + '"' + (r.observe ? ' title="记录时该档位未通过回测检验，仅观察"' : '') + '>' + side + '</td>' +
     '<td>' + NOW_TF_LABEL[r.tf] + ' · ' + NOW_MODE_LABEL[r.mode] + (r.atr ? ' ×' + r.atr : '') + '<small>' + r.name + '</small></td>' +
@@ -108,5 +111,7 @@ export function logRowHtml(r) {
       .map((x) => '<td data-k="' + x[0] + '">' + px(x[1]) + '</td>').join('') +
     '<td class="log-res ' + res.cls + '" data-k="结果" title="' + res.title + '">' + res.text +
       (r.doneT ? '<small>' + stamp(r.doneT, r.tf) + '</small>' : '') + '</td>' +
+    '<td class="log-pts' + (pts == null ? '' : (pts > 0 ? ' up' : ' dn')) + '" data-k="盈利/止损" title="' + PTS_TITLE + '">' +
+      (pts == null ? '--' : (pts > 0 ? '+' : '') + px(pts)) + '</td>' +
     '<td><button type="button" class="log-del" data-log-del="' + logId(r) + '" title="删除这条记录" aria-label="删除 ' + at + ' 的记录">×</button></td></tr>';
 }

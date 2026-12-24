@@ -137,6 +137,7 @@ function renderLogDialog() {
   $('btnPatternLogClear').disabled = !recs.length;
   $('patLogTable').hidden = !recs.length;
   $('patLogResHead').hidden = logView !== 'auto';
+  $('patLogPtsHead').hidden = logView !== 'auto';
   $('patLogEmpty').hidden = recs.length > 0;
   $('patLogEmpty').textContent = v.empty;
   $('patLogList').innerHTML = recs.map(v.row).reverse().join('');

@@ -1,4 +1,5 @@
 import { tfSpanMs } from '../core/bars.js';
+import { px } from '../core/format.js';
 import { NOW_TF_LABEL } from './pattern-now.js';
 import { PATTERN_MODES, normalizeAtrMult } from './pattern.js';
 
@@ -86,6 +87,13 @@ export function settleLogRecord(rec, sources) {
     }
     if (r.nextT === from) return r;
   }
+}
+
+// 先到的那一边离入场多远（价差）：TP1 为正，止损为负；还没出结果时为 null。
+// 按显示的价位相减，和表里的入场、止损、TP1 对得上
+export function logPoints(r) {
+  if (!r.result) return null;
+  return r.dir * (Number(px(r.result === 'tp1' ? r.tp1 : r.sl)) - Number(px(r.entry)));
 }
 
 // 本机存的记录可能缺字段或被改过，不合格的丢弃

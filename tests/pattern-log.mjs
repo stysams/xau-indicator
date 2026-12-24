@@ -1,6 +1,6 @@
 // 形态信号点位记录：不补记历史、点位取开仓时的、止损 / TP1 先后与形态计划一致、断档时不乱判
 import { computePatternPlan } from '../src/indicators/pattern.js';
-import { logId, makeLogRecord, normalizeLogRecord, ordersToLog, settleLogRecord } from '../src/indicators/pattern-log.js';
+import { logId, logPoints, makeLogRecord, normalizeLogRecord, ordersToLog, settleLogRecord } from '../src/indicators/pattern-log.js';
 import { state } from '../src/state.js';
 import { assert } from './_lib/assert.mjs';
 import { randomWalkOHLC } from './_lib/rw.mjs';
@@ -118,6 +118,16 @@ const short = normalizeLogRecord({ ...base, dir: -1, sl: 102, tp1: 98, tp2: 96 }
     assert(normalizeLogRecord(bad) === null, '不合格记录应丢弃：' + JSON.stringify(bad));
   }
   assert(normalizeLogRecord({ ...base, result: 'win', doneT: 1 }).result === '' && normalizeLogRecord({ ...base, result: 'sl' }).result === '', '结果不合格按未结束处理');
+}
+
+// 7. 盈利 / 止损的价差：正负随结果，不随多空方向；没出结果不给数
+{
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  const done = (r, result) => ({ ...r, result, doneT: 120 });
+  assert(near(logPoints(done(long, 'tp1')), 2) && near(logPoints(done(long, 'sl')), -2), '多单');
+  assert(near(logPoints(done(short, 'tp1')), 2) && near(logPoints(done(short, 'sl')), -2), '空单');
+  assert(logPoints(long) === null && logPoints({ ...long, gap: true }) === null, '进行中和未跟踪到不给数');
+  assert(near(logPoints({ ...done(long, 'tp1'), entry: 100.004, tp1: 102.006 }), 2.01), '按显示的价位相减');
 }
 
 console.log('PASS pattern-log');
