@@ -5,6 +5,7 @@ import {
 } from '../indicators/pattern.js';
 import { costLimitView, lossPauseView, patternWording } from '../indicators/pattern-status.js';
 import { getPatternLevels, levelLabel, levelTitle } from '../indicators/pattern-level.js';
+import { getOrderRange, orderRangeView } from '../indicators/pattern-range.js';
 import { getTfSignal, isNewSignal, signalDepth, signalTfs, tfSignalView } from '../indicators/pattern-tf.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
@@ -210,6 +211,21 @@ function renderLevels(klines) {
     '<small>图上共 ' + pack.res.length + ' 个压力、' + pack.sup.length + ' 个支撑</small>';
   el.title = pack.res.slice().reverse().concat(pack.sup).map(levelTitle).join('\n\n') +
     '\n\n描述已走出的价格形态，不预测反转：黄金历史回看，价格到这些点位后先反弹的比例和同距离的随机位置差不多，形态依据多的也不更容易守住。';
+}
+
+// 「震荡区间」：由形态单反推，出现时才占一行，上下沿画在主图上
+function renderRange(klines, pack) {
+  const row = $('patRangeRow');
+  const el = $('patRange');
+  const btn = $('btnPatternRange');
+  if (btn) btn.setAttribute('aria-pressed', String(!!state.patternRangeOn));
+  if (!row || !el) return;
+  const r = state.patternRangeOn ? getOrderRange(klines, pack) : null;
+  row.hidden = !r;
+  if (!r) return;
+  const v = orderRangeView(r);
+  el.innerHTML = '<span>' + v.prices + '</span><span class="is-muted">' + v.status + ' · 仅图示</span><span class="is-muted">' + v.note + '</span>';
+  el.title = v.title + '\n黄金 1 分经典档两年回看 577 次：约八成在 2 小时内破位；碰到边沿后先反弹的约 45%，同距离的随机位置约 48%。';
 }
 
 // 「表现」第二行：离线回测结论
@@ -462,6 +478,7 @@ export function renderPatternPanel(klines, ticker) {
   renderOrder(pack, observe);
   renderPoints(pack, observe);
   renderStatus(pack, observe, curMode === 'xaudz');
+  renderRange(klines || state.klines || [], pack);
   renderStats(pack.stats);
   renderVerdict(curMode, pack);
   renderTfSignals(ticker !== undefined ? ticker : state.ticker);
@@ -566,6 +583,18 @@ export function bindPatternFloat() {
   if (levelsBtn) {
     levelsBtn.addEventListener('click', () => {
       state.patternLevelsOn = !state.patternLevelsOn;
+      saveInd();
+      state.chartScale = null;
+      const klines = barsForChart();
+      drawChart(klines, state.ticker, state.hover);
+      renderPatternPanel(klines, state.ticker);
+    });
+  }
+
+  const rangeBtn = $('btnPatternRange');
+  if (rangeBtn) {
+    rangeBtn.addEventListener('click', () => {
+      state.patternRangeOn = !state.patternRangeOn;
       saveInd();
       state.chartScale = null;
       const klines = barsForChart();

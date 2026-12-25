@@ -567,6 +567,10 @@ try {
           <div class="pat-key">状态</div>
           <div class="pat-val pat-lines is-muted" id="patStatus">--</div>
         </div>
+        <div class="pat-row" id="patRangeRow" hidden>
+          <div class="pat-key">震荡区间</div>
+          <div class="pat-val num pat-lines pat-stat" id="patRange">--</div>
+        </div>
         <div class="pat-tf num" id="patTf" role="table" aria-label="大周期信号" hidden></div>
         <div class="pat-row">
           <div class="pat-key">表现</div>
@@ -608,6 +612,13 @@ try {
             <div class="pat-val pat-log-bar">
               <span class="pat-cost" id="patPause">--</span>
               <button type="button" class="pat-btn" id="btnPatternPause" aria-pressed="false" title="同一方向连续 2 笔先到止损后，这个方向停 60 根 K 线再开；中间有反向单或先到 TP1 的单就重新数。启用后按仅观察显示。黄金 1 分约两年回看：单数少约 14%，先到 TP1 的比例仍约 50%，每笔盈亏基本不变，不提高胜率">启用</button>
+            </div>
+          </div>
+          <div class="pat-row">
+            <div class="pat-key">震荡区间</div>
+            <div class="pat-val pat-log-bar">
+              <span class="pat-cost">多空连续止损时<br>画出区间，仅图示</span>
+              <button type="button" class="pat-btn" id="btnPatternRange" aria-pressed="true" title="形态单连续 3 笔以上先到止损、且多空都有时，用这段的最高价和最低价标出震荡区间。不影响开单、统计和点位记录，也不适合用来过滤信号或在边沿反向开单">显示</button>
             </div>
           </div>
           <div class="pat-row">

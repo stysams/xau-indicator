@@ -2,6 +2,7 @@ import { px } from '../core/format.js';
 import { guideHeader, guideLine } from '../indicators/div3.js';
 import { fibNear, fibRatioText } from '../indicators/fib.js';
 import { levelLabel, levelTitle } from '../indicators/pattern-level.js';
+import { orderRangeView } from '../indicators/pattern-range.js';
 import { patSrTitle } from '../indicators/pattern-sr.js';
 import { patternWording } from '../indicators/pattern-status.js';
 import { PAD } from '../state.js';
@@ -1425,6 +1426,78 @@ export function drawPatternLevels(svg, pack, xIndex, y, xRight, plotTop, plotBot
   const candlesEl = svg.querySelector ? svg.querySelector('#ck-candles') : null;
   if (candlesEl && candlesEl.parentNode === svg) svg.insertBefore(gZones, candlesEl);
   else svg.appendChild(gZones);
+  svg.appendChild(gLabels);
+}
+
+// 「震荡区间」排布：文字放在边沿外侧，依次试左、中、右，避开形态单的文字和气泡；超出价格轴的边沿不画
+export function layoutOrderRange(r, xIndex, y, xRight, plotTop, plotBottom, taken) {
+  const half = 7;
+  const x1 = Math.max(PAD.l, xIndex(r.startI));
+  const x2 = Math.min(xRight, r.breakI >= 0 ? xIndex(r.breakI) : xRight);
+  if (x2 - x1 < 2) return null;
+  const inPlot = (v) => v >= plotTop && v <= plotBottom;
+  const edges = [['上沿', r.top, -1], ['下沿', r.bot, 1]].filter((e) => inPlot(y(e[1]))).map(([name, price, side]) => {
+    const yy = y(price);
+    const text = '震荡' + name + ' ' + px(price);
+    const w = estimatePatternLabelWidth(text, 11);
+    const out = yy + side * (half + 2);
+    const labY = out - half >= plotTop && out + half <= plotBottom ? out : yy - side * (half + 2);
+    const fit = (v) => Math.max(PAD.l + 2, Math.min(xRight - w - 2, v));
+    const xs = [x1 + 4, (x1 + x2 - w) / 2, x2 - w - 4].map(fit);
+    const free = (v) => (taken || []).every((o) => !boxesOverlap({ x1: v, x2: v + w, y1: labY - half, y2: labY + half }, o, 1));
+    const labX = xs.find(free);
+    return { y: yy, text: text, w: w, labY: labY, labX: labX == null ? xs[0] : labX };
+  });
+  return {
+    x1: x1, x2: x2, edges: edges,
+    yTop: Math.min(plotBottom, Math.max(plotTop, y(r.top))),
+    yBot: Math.min(plotBottom, Math.max(plotTop, y(r.bot))),
+  };
+}
+
+// 形态单反推的「震荡区间」：底色与边线画在 K 线下方，竖虚线是确认的那根；破位后到破位那根为止并变淡
+export function drawOrderRange(svg, r, xIndex, y, xRight, plotTop, plotBottom, planLayout) {
+  if (!r) return;
+  const taken = ((planLayout && planLayout.order && planLayout.order.lines) || []).map((o) => o.box)
+    .concat(((planLayout && planLayout.marks) || []).map((m) => m.box)).filter(Boolean);
+  const lay = layoutOrderRange(r, xIndex, y, xRight, plotTop, plotBottom, taken);
+  if (!lay) return;
+  const color = 'var(--warn)';
+  const broke = r.breakI >= 0;
+  const v = orderRangeView(r);
+  const gZone = svgEl('g', { class: 'patrange-zone', 'pointer-events': 'none', opacity: broke ? '.6' : '1' });
+  const gLabels = svgEl('g', { class: 'patrange-labels', opacity: broke ? '.75' : '1' });
+  const line = (a, b, c, d, dash) => gZone.appendChild(svgEl('line', {
+    x1: a.toFixed(1), x2: b.toFixed(1), y1: c.toFixed(1), y2: d.toFixed(1),
+    stroke: color, 'stroke-width': '1.2', 'stroke-dasharray': dash, opacity: '.8',
+  }));
+  if (lay.yBot > lay.yTop) {
+    gZone.appendChild(svgEl('rect', {
+      x: lay.x1.toFixed(1), y: lay.yTop.toFixed(1), width: (lay.x2 - lay.x1).toFixed(1), height: (lay.yBot - lay.yTop).toFixed(1),
+      fill: color, opacity: '.08',
+    }));
+    const xc = xIndex(r.confirmI);
+    if (xc >= lay.x1 && xc <= lay.x2) line(xc, xc, lay.yTop, lay.yBot, '2 4');
+  }
+  lay.edges.forEach((e) => {
+    line(lay.x1, lay.x2, e.y, e.y, '6 4');
+    const g = svgEl('g', {});
+    const tip = svgEl('title', {});
+    tip.textContent = v.prices + ' · ' + v.status + '\n' + v.note + '\n' + v.title;
+    g.appendChild(tip);
+    const t = svgEl('text', {
+      x: e.labX.toFixed(1), y: e.labY.toFixed(1), fill: color,
+      'font-size': '11', 'font-weight': '700', 'font-family': 'var(--font-mono)',
+      'text-anchor': 'start', 'dominant-baseline': 'central',
+      stroke: 'var(--bg)', 'stroke-width': '3.2', 'paint-order': 'stroke',
+    });
+    t.textContent = e.text;
+    g.appendChild(t);
+    gLabels.appendChild(g);
+  });
+  const candlesEl = svg.querySelector ? svg.querySelector('#ck-candles') : null;
+  if (candlesEl && candlesEl.parentNode === svg) svg.insertBefore(gZone, candlesEl);
+  else svg.appendChild(gZone);
   svg.appendChild(gLabels);
 }
 

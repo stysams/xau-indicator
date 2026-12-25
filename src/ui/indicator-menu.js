@@ -257,6 +257,7 @@ export function loadInd() {
       });
     }
     if (typeof raw.patternLevelsOn === 'boolean') state.patternLevelsOn = raw.patternLevelsOn;
+    if (typeof raw.patternRangeOn === 'boolean') state.patternRangeOn = raw.patternRangeOn;
     if (typeof raw.fastBeep === 'boolean') state.fastBeep = raw.fastBeep;
     state.bollStyle = readBollStyle(raw.bollStyle);
   } catch (e) { /* 沿用默认 */ }
@@ -280,6 +281,7 @@ export function saveInd() {
       patternBeep: !!state.patternBeep,
       patternAtr: Object.assign({}, state.patternAtr),
       patternLevelsOn: !!state.patternLevelsOn,
+      patternRangeOn: !!state.patternRangeOn,
       srMode: state.srMode,
       patSrSource: normalizePatSrSource(state.patSrSource),
       patSrSide: normalizePatSrSide(state.patSrSide),

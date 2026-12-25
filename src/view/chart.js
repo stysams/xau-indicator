@@ -11,6 +11,7 @@ import { getPatSr } from '../indicators/pattern-sr.js';
 import { patternWording } from '../indicators/pattern-status.js';
 import { getPatternPlan } from '../indicators/pattern.js';
 import { getPatternLevels } from '../indicators/pattern-level.js';
+import { getOrderRange } from '../indicators/pattern-range.js';
 import { getPoc } from '../indicators/poc.js';
 import { getPb } from '../indicators/pb.js';
 import { getSmc } from '../indicators/smc.js';
@@ -22,7 +23,7 @@ import { $, H, PAD, W, state } from '../state.js';
 import { simOpenOrders } from '../trade/sim.js';
 import { bollDash, bollSt, syncManualSrUi } from '../ui/indicator-menu.js';
 import { drawOscPanes, findPane, oscLayout, paneY } from './osc.js';
-import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawPatSr, drawPatternLevels, drawPatternPlan, drawPbSetup, drawPoc, drawTrapSetup } from './overlays.js';
+import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawOrderRange, drawPatSr, drawPatternLevels, drawPatternPlan, drawPbSetup, drawPoc, drawTrapSetup } from './overlays.js';
 import { renderPocStatus } from './panels.js';
 import { drawSignalRail } from './signal-rail.js';
 import { bollAreaD, lineD, lineSegD, svgEl } from './svg.js';
@@ -1098,6 +1099,10 @@ export function drawChart(klines, ticker, hover) {
   let planLayout = null;
   if (pattern && pattern.ok) {
     planLayout = drawPatternPlan(svg, pattern, vis, view, x, vx, y, W - PAD.r, PAD.t, plotBottom);
+  }
+  // 区间只随 K 线收盘和形态单变化，两者都已计入 patternSig
+  if (pattern && pattern.ok && state.patternRangeOn) {
+    drawOrderRange(svg, getOrderRange(klines, pattern), xi, y, W - PAD.r, PAD.t, plotBottom, planLayout);
   }
   if (patLevels && patLevels.ok) {
     drawPatternLevels(svg, patLevels, xi, y, W - PAD.r, PAD.t, plotBottom, planLayout);

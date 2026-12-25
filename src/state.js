@@ -205,6 +205,7 @@ export const state = {
   patternLevelsOn: false,
   _patternLevelsKey: '',
   _patternLevels: null,
+  patternRangeOn: true,
   patternShapeOpen: false,
   patternSetOpen: false,
   // 大周期出新信号时响一声

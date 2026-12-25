@@ -8,6 +8,7 @@ import { getHold } from './indicators/hold.js';
 import { getPatSr, normalizePatSrSide, normalizePatSrSource } from './indicators/pattern-sr.js';
 import { getPatternPlan } from './indicators/pattern.js';
 import { getPatternLevels } from './indicators/pattern-level.js';
+import { getOrderRange } from './indicators/pattern-range.js';
 import { getBox } from './indicators/box.js';
 import { getDiv3 } from './indicators/div3.js';
 import { getPoc, normalizePocBins, normalizePocMode } from './indicators/poc.js';
@@ -858,6 +859,7 @@ window.__goldTest = {
   patSr: (kl) => getPatSr(kl || barsForChart()),
   poc: (kl, view) => getPoc(kl || barsForChart(), view),
   patternLevels: (kl) => getPatternLevels(kl || barsForChart()),
+  patternRange: (kl) => getOrderRange(kl || barsForChart(), getPatternPlan(kl || barsForChart(), state.ticker)),
   patternPlan: (kl, tk) => getPatternPlan(kl || barsForChart(), tk !== undefined ? tk : state.ticker),
   pushFastMark: (t, dir) => {
     state.fastMarks = (state.fastMarks || []).concat([{ t: Number(t), dir: Number(dir) || 1 }]).slice(-12);
