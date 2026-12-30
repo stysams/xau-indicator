@@ -246,7 +246,8 @@ export const state = {
   aiPos: null,
   aiDrag: null,
   aiBusy: false,
-  aiConfig: { url: '', key: '', model: '', reasoning: 'default', barCount: 60, extraTfs: [], includeMainTf: true },
+  aiConfig: { url: '', key: '', model: '', reasoning: 'default', barCount: 360, relay: false, rememberKey: false },
+  aiPrompts: { market: '', day: '' },
   aiByMkt: {},
   aiDrawnByMkt: {},
 };

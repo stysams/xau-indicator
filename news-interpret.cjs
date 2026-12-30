@@ -28,26 +28,30 @@ function publicAddress(ip) {
   return family === 6 && global6.check(ip, 'ipv6') && !privateRanges.check(ip, 'ipv6');
 }
 
-function localPage(req) {
+function localPage(req, header = 'x-news-analysis') {
   if (!localSocket(req.socket.remoteAddress) || !localSocket(req.socket.localAddress)) return false;
   const host = req.headers.host;
   const port = req.socket.localPort === 80 ? '' : ':' + req.socket.localPort;
   return ['localhost', '127.0.0.1', '[::1]'].some((name) => host === name + port) &&
-    req.headers.origin === 'http://' + host && req.headers['x-news-analysis'] === '1' &&
+    req.headers.origin === 'http://' + host && req.headers[header] === '1' &&
     (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin') &&
     /^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '');
 }
 
-async function readRequest(req) {
-  if (Number(req.headers['content-length']) > LIMIT) throw Error();
+async function readJson(req, limit) {
+  if (Number(req.headers['content-length']) > limit) throw Error();
   const parts = [];
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > LIMIT) throw Error();
+    if (bytes > limit) throw Error();
     parts.push(chunk);
   }
-  const { config, items } = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
+async function readRequest(req) {
+  const { config, items } = await readJson(req, LIMIT);
   if (typeof config?.url !== 'string' || config.url.length > 2048 ||
       typeof config.model !== 'string' || config.model.length > 200 ||
       (config.key !== undefined && (typeof config.key !== 'string' || config.key.length > 8192)) ||
@@ -137,4 +141,4 @@ async function interpret(req, res, send) {
   }
 }
 
-module.exports = { interpret, destination };
+module.exports = { interpret, destination, localPage, readJson, requestModel };

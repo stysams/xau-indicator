@@ -8,7 +8,8 @@
  * 3. 把 /ws/tradfi 转到 fx-ws.gateio.ws/v4/ws/tradfi
  * 4. 把 /ws/futures 转到 fx-ws.gateio.ws/v4/ws/usdt（USDT 永续）
  * 5. 按需读取 /api/pattern-news 的固定公开订阅源
- * 6. 用户手动启用本机转发后，接收本机同源页面对 /api/pattern-news/interpret 的新闻解读请求
+ * 6. 用户手动启用本机转发后，接收本机同源页面对 /api/pattern-news/interpret 的新闻解读请求，
+ *    以及 /api/ai/analyze 的行情分析请求
  */
 
 const http = require('http');
@@ -469,6 +470,10 @@ function proxyWs(req, socket, head, wsPath) {
 const server = http.createServer((req, res) => {
   if (req.url.split('?')[0] === '/api/pattern-news/interpret') {
     require('./news-interpret.cjs').interpret(req, res, send);
+    return;
+  }
+  if (req.url.split('?')[0] === '/api/ai/analyze') {
+    require('./ai-analyze.cjs').analyze(req, res, send);
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {

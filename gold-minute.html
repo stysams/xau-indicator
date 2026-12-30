@@ -43,6 +43,7 @@ try {
             <option value="www.gatenode.cash">www.gatenode.cash（备用）</option>
           </select>
         </label>
+        <button type="button" class="btn ai-top-btn" id="btnAi" aria-pressed="false" aria-controls="aiPanel" title="结合新闻与 1 分、5 分、15 分 K 线，分析趋势、支撑压力和多空转折">AI 分析<span class="ai-live-dot" id="aiLiveDot" hidden></span></button>
         <button type="button" class="btn" id="btnResearch" data-open-research aria-haspopup="dialog" aria-controls="research" title="打开黄金一分钟策略研究">策略研究</button>
         <button type="button" class="btn" id="btnSim" aria-haspopup="dialog" aria-expanded="false" title="纸面模拟交易，只记在本机">模拟交易<span class="sim-live" id="simLive" hidden></span></button>
         <button type="button" class="btn" id="btnSess" aria-pressed="true" title="显示或隐藏各交易所开盘时间">开盘时间</button>
@@ -531,6 +532,79 @@ try {
       <div class="fast-hist" id="fastHist"></div>
     </aside>
 
+    <aside class="ai-panel" id="aiPanel" aria-labelledby="aiTitle" hidden>
+      <div class="ai-head" id="aiDrag" title="拖动标题栏可移动位置，双击恢复默认">
+        <div class="ai-head-main">
+          <span class="ai-grip" aria-hidden="true"></span>
+          <h2 id="aiTitle">AI 行情分析</h2>
+          <span class="ai-ctx-chip" id="aiCtxChip"></span>
+        </div>
+        <div class="ai-head-actions">
+          <button type="button" class="btn ai-head-btn" id="btnAiFold" aria-expanded="true" aria-controls="aiBody">收起</button>
+          <button type="button" class="btn ai-head-btn" id="btnAiClose">关闭</button>
+        </div>
+      </div>
+      <div class="ai-body" id="aiBody">
+        <details class="ai-cfg" id="aiCfgDetails">
+          <summary class="ai-cfg-sum"><span class="ai-cfg-title">设置</span><span class="ai-cfg-meta" id="aiCfgSummary"></span></summary>
+          <div class="ai-cfg-grid">
+            <div class="ai-field">
+              <label for="aiUrl">接口地址</label>
+              <input id="aiUrl" type="text" placeholder="https://…/v1" autocomplete="off" spellcheck="false" aria-describedby="aiRoute">
+              <small id="aiRoute"></small>
+            </div>
+            <div class="ai-field">
+              <label for="aiModel">模型名称</label>
+              <input id="aiModel" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="ai-field">
+              <label for="aiKey">接口密钥</label>
+              <input id="aiKey" type="password" placeholder="本机接口可以留空" autocomplete="new-password" spellcheck="false">
+            </div>
+            <label class="ai-check"><input id="aiRemember" type="checkbox">记住密钥（明文保存在此浏览器）</label>
+            <label class="ai-check" id="aiRelayRow"><input id="aiRelay" type="checkbox">通过本机服务转发（接口不允许跨域时使用）</label>
+            <div class="ai-field">
+              <span class="ai-label" id="aiReasonLab">推理强度</span>
+              <div class="seg ai-reason-seg" role="group" aria-labelledby="aiReasonLab">
+                <button type="button" data-ai-reasoning="default">默认</button>
+                <button type="button" data-ai-reasoning="none">关闭</button>
+                <button type="button" data-ai-reasoning="low">低</button>
+                <button type="button" data-ai-reasoning="medium">中</button>
+                <button type="button" data-ai-reasoning="high">高</button>
+                <button type="button" data-ai-reasoning="xhigh">极高</button>
+              </div>
+            </div>
+            <div class="ai-field">
+              <span class="ai-label" id="aiBarsLab">1 分、5 分、15 分各取根数</span>
+              <div class="seg ai-bars-seg" role="group" aria-labelledby="aiBarsLab">
+                <button type="button" data-ai-bars="120">120</button>
+                <button type="button" data-ai-bars="240">240</button>
+                <button type="button" data-ai-bars="360">360</button>
+                <button type="button" data-ai-bars="480">480</button>
+              </div>
+            </div>
+            <div class="ai-prompt-row">
+              <span class="ai-label" id="aiPromptState"></span>
+              <button type="button" class="btn ai-clear-btn" id="btnAiPrompt" aria-haspopup="dialog">编辑提示词</button>
+            </div>
+          </div>
+        </details>
+        <div class="ai-actions">
+          <button type="button" class="btn primary ai-run-btn" id="btnAiRun">开始分析</button>
+          <button type="button" class="btn ai-draw-btn" id="btnAiDraw" aria-pressed="false" disabled>标到图上</button>
+          <button type="button" class="btn ai-clear-btn" id="btnAiClear" hidden>清除标记</button>
+        </div>
+        <p class="ai-msg" id="aiMsg" role="status" hidden></p>
+        <p class="ai-empty" id="aiEmpty">点击「开始分析」后，会把现价、K 线和近 72 小时的相关新闻标题发送给所填的模型，可能产生费用。</p>
+        <div class="ai-share" id="aiShare" role="group" aria-label="导出分析结果" hidden>
+          <button type="button" class="btn ai-clear-btn" id="btnAiCopy" title="把完整分析结果生成图片并复制到剪贴板">复制图片</button>
+          <button type="button" class="btn ai-clear-btn" id="btnAiSave" title="把完整分析结果保存为 PNG 图片">下载图片</button>
+        </div>
+        <div class="ai-result" id="aiResult" hidden></div>
+        <p class="ai-foot">AI 推断，未经回测，不构成投资建议。</p>
+      </div>
+    </aside>
+
     <aside class="pat-panel" id="patternBox" aria-labelledby="patternTitle" hidden>
       <div class="pat-head" id="patternDrag" title="拖动标题栏移动面板，拖动边缘调整大小，双击标题栏恢复默认布局">
         <div class="pat-head-col pat-head-left">
@@ -797,6 +871,31 @@ try {
     </div>
     <footer id="rsFoot"></footer>
     <span id="rsGrip" role="group" tabindex="0" aria-label="调整研究窗口大小，可拖动或使用方向键" title="拖动或用方向键调整窗口大小"></span>
+  </dialog>
+
+  <dialog class="ai-prompt-dlg" id="aiPromptDlg" aria-labelledby="aiPromptTitle">
+    <div class="ai-prompt-head">
+      <h2 id="aiPromptTitle">编辑提示词</h2>
+      <div class="seg" role="group" aria-label="提示词类型">
+        <button type="button" data-ai-prompt="market" aria-pressed="true">短线分析</button>
+        <button type="button" data-ai-prompt="day" aria-pressed="false">日内点位</button>
+      </div>
+    </div>
+    <div class="ai-prompt-body">
+      <label for="aiPromptText">分析要求</label>
+      <textarea id="aiPromptText" spellcheck="false" aria-describedby="aiPromptCount aiPromptHint" autofocus></textarea>
+      <p class="ai-prompt-hint" id="aiPromptHint">可以改角色、分析顺序和点位规则。清空后保存会恢复默认。页面仍会核对返回的点位，不合理的不采用。</p>
+      <details>
+        <summary>固定部分（自动附在后面，不能修改）</summary>
+        <pre id="aiPromptRules" tabindex="0"></pre>
+      </details>
+    </div>
+    <div class="ai-prompt-foot">
+      <span id="aiPromptCount"></span>
+      <button type="button" class="btn" id="btnAiPromptReset" title="只恢复当前标签的内容，保存后生效">恢复默认</button>
+      <button type="button" class="btn" id="btnAiPromptClose">取消</button>
+      <button type="button" class="btn primary" id="btnAiPromptSave">保存</button>
+    </div>
   </dialog>
 
   <dialog class="log-dlg" id="patLogDlg" aria-labelledby="patLogTitle">

@@ -1,5 +1,4 @@
 import { px } from '../core/format.js';
-import { buildAiChartLevels } from '../core/ai-analysis.js';
 import { PAD, W, mkt, state } from '../state.js';
 import { svgEl } from './svg.js';
 
@@ -7,13 +6,10 @@ export function activeAiDrawn() {
   const id = mkt().id;
   const pack = state.aiDrawnByMkt && state.aiDrawnByMkt[id];
   if (!pack || !pack.plan) return null;
-  const levels = Array.isArray(pack.plan.levels) && pack.plan.levels.length
-    ? pack.plan.levels
-    : buildAiChartLevels(pack.plan, mkt().digits);
+  const levels = pack.plan.levels || [];
   if (!levels.length) return null;
   return {
     plan: pack.plan,
-    tf: pack.tf || '',
     drawnAt: pack.drawnAt || 0,
     levels: levels,
   };
@@ -22,7 +18,7 @@ export function activeAiDrawn() {
 export function aiOverlaySignature() {
   const active = activeAiDrawn();
   if (!active) return '';
-  return active.drawnAt + ':' + active.levels.map((lv) => lv.id + '=' + lv.price).join('|');
+  return active.drawnAt + ':' + active.levels.map((lv) => lv.id + '=' + priceText(lv)).join('|');
 }
 
 export function expandScaleForAi(lo, hi, candleLo, candleHi) {
@@ -32,16 +28,13 @@ export function expandScaleForAi(lo, hi, candleLo, candleHi) {
   const mid = Number.isFinite(candleHi) && Number.isFinite(candleLo)
     ? (candleHi + candleLo) / 2
     : (hi + lo) / 2;
-  // 开仓/止损/止盈保证纳入视野（上限放宽至 4.5 倍可见振幅，防止极端异常值压扁 K 线）；支压线仅纳入近端 2.2 倍振幅内
-  const tradeCap = Math.max(baseSpan * 4.5, (mkt().atrFloor || 0.5) * 18);
-  const srCap = Math.max(baseSpan * 2.2, (mkt().atrFloor || 0.5) * 10);
+  // 只纳入近端 2.2 倍振幅内的点位，避免远处价位压扁 K 线
+  const cap = Math.max(baseSpan * 2.2, (mkt().atrFloor || 0.5) * 10);
 
   let nextLo = lo;
   let nextHi = hi;
   active.levels.forEach((lv) => {
     if (!lv || !Number.isFinite(lv.price)) return;
-    const isTrade = lv.kind === 'entry' || lv.kind === 'sl' || lv.kind === 'tp1' || lv.kind === 'tp2';
-    const cap = isTrade ? tradeCap : srCap;
     if (Number.isFinite(mid) && Math.abs(lv.price - mid) > cap) return;
     nextLo = Math.min(nextLo, lv.price);
     nextHi = Math.max(nextHi, lv.price);
@@ -54,38 +47,9 @@ export function expandScaleForAi(lo, hi, candleLo, candleHi) {
 }
 
 function levelVisualStyle(lv) {
-  if (lv.kind === 'entry') {
-    return {
-      color: '#0e7490',
-      badgeBg: '#0e7490',
-      dash: '',
-      width: '1.75',
-      opacity: '.94',
-      bandOpacity: '.10',
-      weight: '800',
-    };
-  }
-  if (lv.kind === 'tp1' || lv.kind === 'tp2') {
-    return {
-      color: 'var(--up)',
-      badgeBg: 'var(--up)',
-      dash: lv.kind === 'tp1' ? '7 3' : '5 3 1.5 3',
-      width: lv.kind === 'tp1' ? '1.55' : '1.4',
-      opacity: '.9',
-      bandOpacity: '0',
-      weight: '750',
-    };
-  }
-  if (lv.kind === 'sl') {
-    return {
-      color: 'var(--down)',
-      badgeBg: 'var(--down)',
-      dash: '5 3',
-      width: '1.55',
-      opacity: '.9',
-      bandOpacity: '0',
-      weight: '750',
-    };
+  if (lv.kind === 'long' || lv.kind === 'short') {
+    const color = lv.kind === 'long' ? 'var(--up)' : 'var(--down)';
+    return { color: color, badgeBg: color, dash: '7 3', width: '1.55', opacity: '.9', bandOpacity: '0', weight: '750' };
   }
   if (lv.kind === 'res') {
     return {
@@ -94,7 +58,7 @@ function levelVisualStyle(lv) {
       dash: '3 3',
       width: lv.index === 1 ? '1.35' : '1.15',
       opacity: lv.index === 1 ? '.86' : '.72',
-      bandOpacity: lv.index === 1 ? '.08' : '.05',
+      bandOpacity: lv.index === 1 ? '.2' : '.13',
       weight: '700',
     };
   }
@@ -104,12 +68,16 @@ function levelVisualStyle(lv) {
     dash: '3 3',
     width: lv.index === 1 ? '1.35' : '1.15',
     opacity: lv.index === 1 ? '.86' : '.72',
-    bandOpacity: lv.index === 1 ? '.08' : '.05',
+    bandOpacity: lv.index === 1 ? '.2' : '.13',
     weight: '700',
   };
 }
 
-function placeNonOverlappingY(targetY, usedY, minY, maxY, minGap) {
+const hasZone = (lv) => !!lv.zone && Number.isFinite(lv.zone[0]) && Number.isFinite(lv.zone[1]);
+const priceText = (lv) => (hasZone(lv) ? px(lv.zone[0]) + '–' + px(lv.zone[1]) : px(lv.price));
+
+// 标签重叠时，支撑和转空往下让，压力和转多往上让，保持与价位相同的上下顺序
+function placeNonOverlappingY(targetY, usedY, minY, maxY, minGap, down) {
   let ly = Math.max(minY, Math.min(maxY, targetY));
   for (let pass = 0; pass < 4; pass++) {
     for (let i = 0; i < usedY.length; i++) {
@@ -117,8 +85,8 @@ function placeNonOverlappingY(targetY, usedY, minY, maxY, minGap) {
       if (Math.abs(uy - ly) < minGap) {
         const upCand = uy - minGap;
         const dnCand = uy + minGap;
-        if (upCand >= minY) ly = upCand;
-        else if (dnCand <= maxY) ly = dnCand;
+        if (down ? dnCand <= maxY : upCand < minY) ly = Math.min(maxY, dnCand);
+        else ly = Math.max(minY, upCand);
       }
     }
   }
@@ -135,16 +103,16 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
   const x1 = PAD.l;
   const x2 = W - PAD.r;
 
-  const visible = active.levels.filter((lv) => lv && Number.isFinite(lv.price) && lv.price >= lo && lv.price <= hi);
+  const visible = active.levels.filter((lv) => lv && Number.isFinite(lv.price) &&
+    (hasZone(lv) ? lv.zone[1] >= lo && lv.zone[0] <= hi : lv.price >= lo && lv.price <= hi));
   if (!visible.length) return;
 
-  // 优先级排序：先排开仓/止损/止盈标签，再排支撑压力，保证核心交易价位贴近原线
-  const priority = { entry: 1, sl: 2, tp1: 3, tp2: 4, res: 5, sup: 6 };
+  // 先排多空转折标签，再排支撑压力，保证转折价贴近原线
+  const priority = { long: 1, short: 2, res: 3, sup: 4 };
   const ordered = visible.slice().sort((a, b) => (priority[a.kind] || 9) - (priority[b.kind] || 9));
 
   const gPlot = svgEl('g', {
     class: 'ai-price-overlay',
-    'data-ai-tf': active.tf || '',
   });
   const gAxis = svgEl('g', {
     class: 'ai-axis-badges',
@@ -156,7 +124,8 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
 
   ordered.forEach((lv) => {
     const st = levelVisualStyle(lv);
-    const yy = y(lv.price);
+    // 只露出一部分的区间，标签贴在可见的边上
+    const yy = Math.max(topBound, Math.min(botBound, y(lv.price)));
     if (!Number.isFinite(yy)) return;
 
     const gItem = svgEl('g', {
@@ -167,28 +136,33 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
     });
 
     const tip = svgEl('title', {});
-    const tipParts = [lv.label + ' ' + px(lv.price)];
+    const tipParts = [lv.label + ' ' + priceText(lv)];
     if (lv.strength) tipParts.push('强度: ' + lv.strength);
     if (lv.note) tipParts.push(lv.note);
-    if (active.tf) tipParts.push('分析周期: ' + active.tf);
     tip.textContent = tipParts.join(' · ');
     gItem.appendChild(tip);
 
-    // 入场区间带或支压微带
-    if (lv.kind === 'entry' && lv.zone && Number.isFinite(lv.zone[0]) && Number.isFinite(lv.zone[1])) {
+    // 支撑压力画成有上下沿的区间；以前保存的结果可能没有区间，仍画窄带和价格线
+    const zoned = hasZone(lv);
+    if (zoned) {
       const zTop = Math.max(topBound, Math.min(botBound, y(Math.max(lv.zone[0], lv.zone[1]))));
       const zBot = Math.max(topBound, Math.min(botBound, y(Math.min(lv.zone[0], lv.zone[1]))));
-      const zH = Math.abs(zBot - zTop);
-      if (zH >= 1.2) {
-        gItem.appendChild(svgEl('rect', {
-          x: x1.toFixed(1),
-          y: Math.min(zTop, zBot).toFixed(1),
-          width: (x2 - x1).toFixed(1),
-          height: zH.toFixed(1),
-          fill: st.color,
-          opacity: st.bandOpacity,
-        }));
-      }
+      // 缩得很小时也留 3 像素，避免看不见
+      const zH = Math.max(3, zBot - zTop);
+      const top = (zTop + zBot) / 2 - zH / 2;
+      gItem.appendChild(svgEl('rect', {
+        class: 'ai-zone',
+        x: x1.toFixed(1),
+        y: top.toFixed(1),
+        width: (x2 - x1).toFixed(1),
+        height: zH.toFixed(1),
+        fill: st.color,
+        opacity: st.bandOpacity,
+      }));
+      [top, top + zH].forEach((edge) => gItem.appendChild(svgEl('line', {
+        x1: x1.toFixed(1), x2: x2.toFixed(1), y1: edge.toFixed(1), y2: edge.toFixed(1),
+        stroke: st.color, 'stroke-width': '0.9', opacity: st.opacity,
+      })));
     } else if ((lv.kind === 'res' || lv.kind === 'sup') && Number(st.bandOpacity) > 0) {
       gItem.appendChild(svgEl('rect', {
         x: x1.toFixed(1),
@@ -211,19 +185,20 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
       opacity: st.opacity,
     };
     if (st.dash) lineAttrs['stroke-dasharray'] = st.dash;
-    gItem.appendChild(svgEl('line', lineAttrs));
+    if (!zoned) gItem.appendChild(svgEl('line', lineAttrs));
 
     // 左侧锚点小菱形/圆点标记，直观区分 AI 线与常规指标线
     gItem.appendChild(svgEl('circle', {
       cx: (x1 + 5).toFixed(1),
       cy: yy.toFixed(1),
-      r: lv.kind === 'entry' ? '2.8' : '2.2',
+      r: '2.2',
       fill: st.color,
       opacity: st.opacity,
     }));
 
     // 图内右对齐防重叠文字标签
-    const labY = placeNonOverlappingY(yy - 4.5, usedPlotLabelY, topBound + 11, botBound - 4, 12.5);
+    const down = lv.kind === 'sup' || lv.kind === 'short';
+    const labY = placeNonOverlappingY(yy - 4.5, usedPlotLabelY, topBound + 11, botBound - 4, 12.5, down);
     if (Math.abs(labY - (yy - 4.5)) > 4) {
       gItem.appendChild(svgEl('line', {
         x1: (x2 - 3).toFixed(1),
@@ -242,7 +217,7 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
       x: (x2 - 8).toFixed(1),
       y: labY.toFixed(1),
       fill: st.color,
-      'font-size': lv.kind === 'entry' ? '10.8' : '10.2',
+      'font-size': '10.2',
       'font-weight': st.weight,
       'font-family': 'var(--font-mono)',
       'text-anchor': 'end',
@@ -251,12 +226,12 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
       'paint-order': 'stroke',
       opacity: '.96',
     });
-    textEl.textContent = lv.label + strengthSuffix + ' ' + px(lv.price);
+    textEl.textContent = lv.label + strengthSuffix + ' ' + priceText(lv);
     gItem.appendChild(textEl);
     gPlot.appendChild(gItem);
 
     // 右侧价格轴胶囊标签（核心价位与近端支压）
-    const badgeY = placeNonOverlappingY(yy, usedAxisBadgeY, topBound + 8, botBound - 8, 15.5);
+    const badgeY = placeNonOverlappingY(yy, usedAxisBadgeY, topBound + 8, botBound - 8, 15.5, down);
     const badgeW = PAD.r - 4;
     const badgeH = 14.5;
     const badgeX = x2 + 2;
@@ -307,7 +282,8 @@ export function aiTooltipLineForBar(bar) {
   const active = activeAiDrawn();
   if (!active || !bar) return '';
   const tol = Math.max((bar.h - bar.l) * 0.35, mkt().tick * 5);
-  const hit = active.levels.find((lv) => bar.h + tol >= lv.price && bar.l - tol <= lv.price);
+  const hit = active.levels.find((lv) => (hasZone(lv) ? bar.h >= lv.zone[0] && bar.l <= lv.zone[1] :
+    bar.h + tol >= lv.price && bar.l - tol <= lv.price));
   if (!hit) return '';
-  return hit.label + ' ' + px(hit.price) + (hit.note ? ('（' + hit.note + '）') : '');
+  return hit.label + ' ' + priceText(hit) + (hit.note ? ('（' + hit.note + '）') : '');
 }

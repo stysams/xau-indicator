@@ -1,40 +1,33 @@
-import {
-  AI_REASONING_LEVELS,
-  buildAiChartLevels,
-  isMinuteOptionTf,
-  normalizeAiBarCount,
-  normalizeAiConfig,
-  normalizeAiExtraTfs,
-  normalizeAiReasoning,
-  resolveSelectedAiTfs,
-} from '../core/ai-analysis.js';
-import { fmtHms, px } from '../core/format.js';
-import { sessSnapshot } from '../core/session.js';
-import { requestAiMarketAnalysis } from '../net/ai.js';
-import { barsReady, ensureBars } from '../net/kstore.js';
-import { barsForChart, mergeLive } from '../net/rest.js';
-import { $, mkt, state, streamTfs } from '../state.js';
+import { AI_REASONING_LEVELS, normalizeAiBarCount, normalizeAiConfig, normalizeAiReasoning, resolveAiEndpoint } from '../core/ai-analysis.js';
+import { DAY_BARS, buildDayInput, dayIdeaStatus, parseDayPlan } from '../core/ai-day.js';
+import { CONTEXT_BARS, MARKET_TFS, buildMarketInput, parseMarketAnalysis } from '../core/ai-market.js';
+import { marketPlanStatus, marketStage } from '../core/ai-status.js';
+import { px } from '../core/format.js';
+import { fmtBj, tzParts } from '../core/session.js';
+import { NewsAiError } from '../core/news-ai.js';
+import { patternCalendarAt } from '../indicators/pattern-calendar.js';
+import { fetchMarketNews, marketErrorText, requestMarketAnalysis } from '../net/ai-market.js';
+import { ensureBars } from '../net/kstore.js';
+import { barsForChart } from '../net/rest.js';
+import { $, mkt, state } from '../state.js';
 import { activeAiDrawn } from '../view/ai-overlay.js';
 import { drawChart } from '../view/chart.js';
+import { bindAiPrompts, customPromptNames, loadAiPrompts } from './ai-prompt.js';
+import { copyShot, downloadShot, renderShot } from './ai-shot.js';
 
-export const AI_CFG_KEY = 'gold-minute-ai-cfg';
-export const AI_POS_KEY = 'gold-minute-ai-pos';
-export const AI_DATA_KEY = 'gold-minute-ai-data';
-
-const TF_NAMES = {
-  '10s': '10秒',
-  '1m': '1分',
-  '3m': '3分',
-  '5m': '5分',
-  '15m': '15分',
-  '1h': '1时',
-  '4h': '4时',
-  '1d': '1日',
-};
+const AI_CFG_KEY = 'gold-minute-ai-cfg';
+const AI_POS_KEY = 'gold-minute-ai-pos';
+const AI_DATA_KEY = 'gold-minute-ai-data';
+const REQUEST_TIMEOUT = 300000;
+const STATUS_MS = 3000;
+const DIR_CLASS = { 偏多: 'is-up', 偏空: 'is-dn' };
 
 let activeAbort = null;
 let busyTickTimer = 0;
 let busyStartedAt = 0;
+
+const canRelay = () => location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const isMobile = () => window.matchMedia('(max-width: 768px)').matches;
 
 function escHtml(s) {
   return String(s == null ? '' : s)
@@ -45,797 +38,509 @@ function escHtml(s) {
 }
 
 export function loadAiState() {
-  try {
-    const rawCfg = JSON.parse(localStorage.getItem(AI_CFG_KEY) || 'null');
-    if (rawCfg && typeof rawCfg === 'object') {
-      state.aiConfig = normalizeAiConfig(rawCfg);
-    }
-  } catch (e) {}
+  const read = (key) => {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; }
+  };
+  loadAiPrompts();
+  const cfg = read(AI_CFG_KEY);
+  if (cfg) state.aiConfig = normalizeAiConfig(cfg);
+  const pos = read(AI_POS_KEY);
+  if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) state.aiPos = { x: pos.x, y: pos.y };
+  const data = read(AI_DATA_KEY);
+  const valid = (packs) => Object.fromEntries(Object.entries(packs || {})
+    .filter(([, p]) => p && p.plan && Array.isArray(p.plan.trends) && Array.isArray(p.plan.levels)));
+  state.aiByMkt = valid(data && data.byMkt);
+  state.aiDrawnByMkt = valid(data && data.drawnByMkt);
+}
 
-  try {
-    const rawPos = JSON.parse(localStorage.getItem(AI_POS_KEY) || 'null');
-    if (rawPos && Number.isFinite(rawPos.x) && Number.isFinite(rawPos.y)) {
-      state.aiPos = { x: rawPos.x, y: rawPos.y };
-    }
-  } catch (e) {}
+// 密钥默认只留在当前页面，勾选「记住密钥」后才写入浏览器存储。
+function saveAiConfig() {
+  const cfg = normalizeAiConfig(state.aiConfig);
+  if (!cfg.rememberKey) cfg.key = '';
+  try { localStorage.setItem(AI_CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+}
 
+function saveAiData() {
   try {
-    const rawData = JSON.parse(localStorage.getItem(AI_DATA_KEY) || 'null');
-    if (rawData && typeof rawData === 'object') {
-      if (rawData.byMkt && typeof rawData.byMkt === 'object') {
-        state.aiByMkt = rawData.byMkt;
-      }
-      if (rawData.drawnByMkt && typeof rawData.drawnByMkt === 'object') {
-        state.aiDrawnByMkt = rawData.drawnByMkt;
-      }
-    }
+    localStorage.setItem(AI_DATA_KEY, JSON.stringify({ byMkt: state.aiByMkt, drawnByMkt: state.aiDrawnByMkt }));
   } catch (e) {}
 }
 
-export function saveAiConfig() {
-  try {
-    localStorage.setItem(AI_CFG_KEY, JSON.stringify(normalizeAiConfig(state.aiConfig)));
-  } catch (e) {}
-}
-
-export function saveAiData() {
-  try {
-    localStorage.setItem(AI_DATA_KEY, JSON.stringify({
-      byMkt: state.aiByMkt || {},
-      drawnByMkt: state.aiDrawnByMkt || {},
-    }));
-  } catch (e) {}
-}
-
-export function saveAiPos() {
+function saveAiPos() {
   try {
     if (!state.aiPos) localStorage.removeItem(AI_POS_KEY);
     else localStorage.setItem(AI_POS_KEY, JSON.stringify(state.aiPos));
   } catch (e) {}
 }
 
-export function clampAiPos(x, y) {
+function clampAiPos(x, y) {
   const box = $('aiPanel');
   const pad = 8;
-  const w = (box && !box.hidden && box.offsetWidth) || 380;
-  const h = (box && !box.hidden && Math.min(box.offsetHeight, window.innerHeight - 24)) || 420;
-  const maxX = Math.max(pad, window.innerWidth - w - pad);
-  const maxY = Math.max(pad, window.innerHeight - Math.min(h, 140) - pad);
+  const maxX = Math.max(pad, window.innerWidth - (box.offsetWidth || 400) - pad);
+  const maxY = Math.max(pad, window.innerHeight - Math.min(box.offsetHeight || 420, 140) - pad);
   return {
     x: Math.round(Math.min(maxX, Math.max(pad, x))),
     y: Math.round(Math.min(maxY, Math.max(pad, y))),
   };
 }
 
-export function defaultAiPos() {
+function applyAiPos() {
   const box = $('aiPanel');
-  const w = (box && !box.hidden && box.offsetWidth) || 380;
-  const wrap = $('chartWrap');
-  if (wrap) {
-    const r = wrap.getBoundingClientRect();
-    return clampAiPos(Math.round(r.right - w - 74), Math.max(54, Math.round(r.top + 10)));
-  }
-  return clampAiPos(window.innerWidth - w - 20, 56);
-}
-
-export function applyAiPos(persist) {
-  const box = $('aiPanel');
-  if (!box || box.hidden) return;
-  if (window.matchMedia('(max-width: 768px)').matches) {
-    box.style.removeProperty('left');
-    box.style.removeProperty('top');
-    box.style.removeProperty('right');
-    box.style.removeProperty('bottom');
-    box.classList.add('is-placed');
+  if (!box || box.hidden || state.aiDrag) return;
+  box.classList.add('is-placed');
+  if (isMobile()) {
+    box.removeAttribute('style');
     return;
   }
-  const next = state.aiPos ? clampAiPos(state.aiPos.x, state.aiPos.y) : defaultAiPos();
-  if (state.aiPos) state.aiPos = next;
+  const r = $('chartWrap').getBoundingClientRect();
+  const next = state.aiPos ? clampAiPos(state.aiPos.x, state.aiPos.y) :
+    clampAiPos(r.right - box.offsetWidth - 74, Math.max(54, Math.min(r.top + 10, window.innerHeight * 0.2)));
   box.style.left = next.x + 'px';
   box.style.top = next.y + 'px';
   box.style.right = 'auto';
-  box.style.bottom = 'auto';
-  box.classList.add('is-placed');
-  if (persist) saveAiPos();
+  // 拖到靠下位置时仍能滚动看到全部内容
+  box.style.maxHeight = Math.max(132, window.innerHeight - next.y - 8) + 'px';
 }
 
 function setAiMsg(text, kind) {
   const el = $('aiMsg');
-  if (!el) return;
-  if (!text) {
-    el.hidden = true;
-    el.textContent = '';
-    el.className = 'ai-msg';
-    return;
-  }
-  el.hidden = false;
-  el.textContent = text;
-  el.className = 'ai-msg' + (kind ? ' ' + kind : '');
-}
-
-function reasoningLabel(id) {
-  const hit = AI_REASONING_LEVELS.find((x) => x.id === id);
-  return hit ? hit.label : '默认';
+  el.hidden = !text;
+  el.textContent = text || '';
+  el.className = 'ai-msg' + (kind ? ' is-' + kind : '');
 }
 
 function syncAiConfigInputs() {
-  const cfg = normalizeAiConfig(state.aiConfig);
-  const urlInp = $('aiUrl');
-  const keyInp = $('aiKey');
-  const modelInp = $('aiModel');
-  const barInp = $('aiBarCount');
-  if (urlInp && document.activeElement !== urlInp) urlInp.value = cfg.url;
-  if (keyInp && document.activeElement !== keyInp) keyInp.value = cfg.key;
-  if (modelInp && document.activeElement !== modelInp) modelInp.value = cfg.model;
-  if (barInp && document.activeElement !== barInp) barInp.value = String(cfg.barCount);
-
+  const cfg = state.aiConfig;
+  for (const [id, value] of [['aiUrl', cfg.url], ['aiKey', cfg.key], ['aiModel', cfg.model]]) {
+    if (document.activeElement !== $(id)) $(id).value = value;
+  }
+  $('aiRemember').checked = cfg.rememberKey;
+  $('aiRelay').checked = cfg.relay && canRelay();
+  $('aiRelayRow').hidden = !canRelay();
   document.querySelectorAll('button[data-ai-reasoning]').forEach((btn) => {
     btn.setAttribute('aria-pressed', String(btn.dataset.aiReasoning === cfg.reasoning));
   });
-
   document.querySelectorAll('button[data-ai-bars]').forEach((btn) => {
     btn.setAttribute('aria-pressed', String(Number(btn.dataset.aiBars) === cfg.barCount));
   });
-
-  const extraSet = new Set(cfg.extraTfs || []);
-  document.querySelectorAll('button[data-ai-extra-tf]').forEach((btn) => {
-    const on = extraSet.has(btn.dataset.aiExtraTf);
-    btn.setAttribute('aria-pressed', String(on));
-  });
-
-  const mainTfBtn = $('btnAiMainTf');
-  const tfGrid = $('aiTfGrid');
-  const showMainBtn = !isMinuteOptionTf(state.tf);
-  if (mainTfBtn) {
-    mainTfBtn.hidden = !showMainBtn;
-    if (showMainBtn) {
-      mainTfBtn.textContent = TF_NAMES[state.tf] || state.tf;
-      mainTfBtn.setAttribute('aria-pressed', String(cfg.includeMainTf !== false));
-    }
-  }
-  if (tfGrid) {
-    tfGrid.classList.toggle('has-main-tf', showMainBtn);
-  }
-
+  const custom = customPromptNames(state.aiPrompts);
+  $('aiPromptState').textContent = custom.length ? '已自定义：' + custom.join('、') : '使用默认提示词';
+  const ready = !!(cfg.url && cfg.model);
   const summary = $('aiCfgSummary');
-  if (summary) {
-    if (cfg.url && cfg.model) {
-      summary.textContent = cfg.model + ' · 推理:' + reasoningLabel(cfg.reasoning);
-      summary.classList.add('is-ready');
-    } else {
-      summary.textContent = '待填写 URL / 模型';
-      summary.classList.remove('is-ready');
-    }
-  }
+  summary.textContent = ready ?
+    cfg.model + ' · 推理' + AI_REASONING_LEVELS.find((x) => x.id === cfg.reasoning).label : '待填写接口和模型';
+  summary.classList.toggle('is-ready', ready);
+  let path = '';
+  try { path = cfg.url ? new URL(resolveAiEndpoint(cfg.url).url).pathname : ''; } catch (e) {}
+  $('aiRoute').textContent = path ? '请求路径：' + path : '可填根地址或完整接口地址，支持 Chat Completions、Responses 和 Anthropic Messages。';
 }
 
-function readConfigFromInputs() {
-  const urlInp = $('aiUrl');
-  const keyInp = $('aiKey');
-  const modelInp = $('aiModel');
-  const barInp = $('aiBarCount');
-  state.aiConfig = normalizeAiConfig({
-    url: urlInp ? urlInp.value : state.aiConfig.url,
-    key: keyInp ? keyInp.value : state.aiConfig.key,
-    model: modelInp ? modelInp.value : state.aiConfig.model,
-    reasoning: state.aiConfig.reasoning,
-    barCount: barInp ? barInp.value : state.aiConfig.barCount,
-    extraTfs: state.aiConfig.extraTfs,
-    includeMainTf: state.aiConfig.includeMainTf !== false,
-  });
+function updateConfig(patch) {
+  const next = Object.assign({}, state.aiConfig, patch);
+  // 换了接口地址就不再沿用原来的密钥，避免发给另一家服务
+  if (patch.url != null && patch.url.trim() !== state.aiConfig.url) {
+    next.key = '';
+    $('aiKey').value = '';
+  }
+  state.aiConfig = normalizeAiConfig(next);
   saveAiConfig();
   syncAiConfigInputs();
-  return state.aiConfig;
 }
 
-function isSameDrawn(curPack, drawnPack) {
-  if (!curPack || !drawnPack || !curPack.plan || !drawnPack.plan) return false;
-  return curPack.updatedAt && drawnPack.sourceAt && curPack.updatedAt === drawnPack.sourceAt;
+function renderRunButton(hasPlan) {
+  const btn = $('btnAiRun');
+  btn.textContent = state.aiBusy ?
+    '分析中 ' + Math.floor((Date.now() - busyStartedAt) / 1000) + ' 秒 · 取消' : hasPlan ? '重新分析' : '开始分析';
+  btn.classList.toggle('is-busy', state.aiBusy);
 }
 
-export function renderAiTopButton() {
-  const btn = $('btnAi');
+const badge = (dir) => '<span class="ai-dir-badge ' + (DIR_CLASS[dir] || 'is-wait') + '">' + escHtml(dir) + '</span>';
+const section = (title, hint, body) => '<section class="ai-sr-sec"><h3 class="ai-sec-head"><span>' + title + '</span>' +
+  (hint ? '<span class="ai-sec-hint">' + escHtml(hint) + '</span>' : '') + '</h3>' + body + '</section>';
+
+function levelRow(x, tag, cls, d) {
+  const price = x.zone ? px(x.zone[0], d) + '–' + px(x.zone[1], d) : px(x.price, d);
+  return '<div class="ai-sr-row ' + cls + '"><span class="ai-sr-tag">' + tag + '</span>' +
+    '<b class="ai-sr-px num">' + price + '</b>' +
+    '<span class="ai-sr-tags"><span class="ai-sr-str">' + escHtml(x.strength || x.tf + ' 收盘') + '</span>' +
+    (x.big ? '<span class="ai-sr-str is-big">大周期</span>' : '') + '</span>' +
+    '<p class="ai-sr-note">' + escHtml(x.basis || x.note) +
+    '<small class="' + (x.match ? '' : 'is-miss') + '">' + (x.match ? '对应' + escHtml(x.match) + (x.big && x.big !== x.match ? '，与' + escHtml(x.big) + '重合' : '') : '数据中未找到对应点位') +
+    (x.zoneEst ? '；区间按 5 分 ATR 估算' : '') + '</small></p></div>';
+}
+
+function stampBj(ms) {
+  const p = tzParts('Asia/Shanghai', new Date(ms));
+  return p.mo + '-' + p.d + ' ' + fmtBj(ms);
+}
+
+function dayHtml(day) {
+  if (!day) return '';
+  const hint = '依据 15 分至日线，不看 1 分、5 分';
+  if (day.error) return section('日内点位', hint, '<p class="ai-day-note is-miss">没有取得日内点位：' + escHtml(day.error) + '。其他结果不受影响。</p>');
+  const plan = day.plan;
+  const level = (x) => '<b class="num">' + px(x.price, plan.digits) + '</b> <small class="' + (x.match ? '' : 'is-miss') + '">' +
+    escHtml(x.match || '数据中未找到') + '</small>';
+  const ideas = plan.ideas.map((x) => '<div class="ai-sr-row ' + (x.side > 0 ? 'is-long' : 'is-short') + '">' +
+    '<span class="ai-sr-tag">' + (x.side > 0 ? '做多' : '做空') + '</span>' +
+    '<b class="ai-sr-px num">' + px(x.zone[0], plan.digits) + '–' + px(x.zone[1], plan.digits) + '</b>' +
+    '<span class="ai-sr-tags"><span class="ai-sr-str">' + x.rank + '</span><span class="ai-sr-str' + (x.ratio < 1 ? ' is-big' : '') +
+    '" title="从区间靠近目标的一侧算起，第一目标的距离除以失效价的距离，未计点差">空间比 ' + x.ratio.toFixed(1) + '</span></span>' +
+    '<div class="ai-sr-note">' + escHtml(x.basis || '未给出依据') +
+    '<small class="' + (x.match ? '' : 'is-miss') + '">' + (x.match ? '对应' + escHtml(x.match) : '数据中未找到对应点位') + '</small>' +
+    '<dl class="ai-day-dl"><dt>确认</dt><dd>' + escHtml(x.confirm || '未给出') + '</dd><dt>失效</dt><dd>15 分收盘越过 ' + level(x.invalid) + '</dd>' +
+    x.targets.map((t, i) => '<dt>目标' + (i + 1) + '</dt><dd>' + level(t) + '</dd>').join('') + '</dl>' +
+    '<div class="ai-status" data-day-side="' + x.side + '"><b></b><span></span></div></div></div>').join('');
+  return section('日内点位', hint, '<div class="ai-day-note"><div class="ai-verdict"><b>日内</b>' + badge(plan.dir) +
+    '<span class="ai-conf-chip">把握' + escHtml(plan.confidence) + '</span></div>' +
+    (plan.summary ? '<p>' + escHtml(plan.summary) + '</p>' : '') +
+    (plan.watch ? '<p><small>留意 ' + escHtml(plan.watch) + '</small></p>' : '') + '</div>' +
+    (ideas || '<p class="ai-day-note">没有合适的日内点位' + (plan.reason ? '：' + escHtml(plan.reason) : '') + '</p>') +
+    (plan.dropped ? '<p class="ai-day-note"><small>已忽略 ' + plan.dropped + ' 个位置不合理的区间</small></p>' : ''));
+}
+
+function resultHtml(pack) {
+  const plan = pack.plan;
+  const d = plan.digits;
+  const trends = plan.trends.map((x) => '<div class="ai-trend-row"><b>' + x.name + '</b>' + badge(x.dir) +
+    '<p>' + escHtml(x.basis || '未给出依据') +
+    (x.invalid != null ? '<small>失效 ' + px(x.invalid, d) + '</small>' : '') + '</p></div>').join('');
+  const rows = [
+    ...plan.resistances.map((x, i) => levelRow(x, 'R' + (i + 1), 'is-res', d)).reverse(),
+    '<div class="ai-now-row">分析时价格 <b class="num">' + px(plan.lastPx, d) + '</b></div>',
+    ...plan.supports.map((x, i) => levelRow(x, 'S' + (i + 1), 'is-sup', d)),
+  ].join('');
+  const turns = (plan.turnLong ? levelRow(plan.turnLong, '转多', 'is-long', d) : '') +
+    (plan.turnShort ? levelRow(plan.turnShort, '转空', 'is-short', d) : '');
+  const news = plan.news.map((x) => '<li>' + badge(x.impact) + '<div>' +
+    (x.url ? '<a href="' + escHtml(x.url) + '" target="_blank" rel="noopener noreferrer">' + escHtml(x.title) + '</a>' : escHtml(x.title)) +
+    '<small>' + escHtml(x.source) + ' · ' + stampBj(x.publishedAt) + (x.note ? ' · ' + escHtml(x.note) : '') + '</small></div></li>').join('');
+  const scenarios = plan.scenarios.map((x) => '<div class="ai-note-row"><span class="ai-note-k">' + escHtml(x.name) + '</span><dl>' +
+    [['触发', x.trigger], ['目标', x.target], ['失效', x.invalid]].filter(([, v]) => v)
+      .map(([k, v]) => '<dt>' + k + '</dt><dd>' + escHtml(v) + '</dd>').join('') + '</dl></div>').join('');
+  const gaps = [
+    pack.custom?.length ? '使用了自定义提示词：' + pack.custom.join('、') : '',
+    ...plan.notes,
+    plan.newsOk ? '' : '新闻服务不可用，本次没有消息面数据',
+    plan.badSources.length ? '未能读取的新闻源：' + plan.badSources.join('、') : '',
+    plan.missing.length ? '缺少背景周期：' + plan.missing.join('、') : '',
+  ].filter(Boolean);
+  const range = plan.turnLong && plan.turnShort ? '震荡区间 ' + px(plan.turnShort.price, d) + '–' + px(plan.turnLong.price, d) : '';
+
+  return '<div class="ai-verdict">' + (plan.biasLabel ? '<b>' + escHtml(plan.biasLabel) + '</b>' : '') + badge(plan.bias) +
+    '<span class="ai-stage" hidden></span>' +
+    '<span class="ai-conf-chip">把握' + escHtml(plan.confidence) + '</span>' +
+    '<span class="ai-meta">' + stampBj(pack.updatedAt) + ' · ' + escHtml(pack.model) + '</span></div>' +
+    '<div class="ai-status" role="status"><b></b><span></span></div>' +
+    (plan.summary ? '<p class="ai-summary">' + escHtml(plan.summary) + '</p>' : '') +
+    section('趋势', '', trends) +
+    section('支撑与压力', '', rows) +
+    (turns ? section('多空转折', range, turns) : '') +
+    dayHtml(pack.day) +
+    section('消息面', '仅依据标题', '<div class="ai-news">' +
+      (plan.newsView ? '<p>' + escHtml(plan.newsView) + '</p>' : '') +
+      (news ? '<ul>' + news + '</ul>' : '<p class="ai-sr-empty">没有列出相关新闻</p>') + '</div>') +
+    (scenarios ? '<div class="ai-notes">' + scenarios + '</div>' : '') +
+    (plan.risks.length ? '<div class="ai-note-row"><span class="ai-note-k">可能出错的原因</span><ul>' +
+      plan.risks.map((x) => '<li>' + escHtml(x) + '</li>').join('') + '</ul></div>' : '') +
+    (gaps.length ? '<div class="ai-note-row"><span class="ai-note-k">数据说明</span><ul>' +
+      gaps.map((x) => '<li>' + escHtml(x) + '</li>').join('') + '</ul></div>' : '');
+}
+
+const planStatus = (pack, at, nowMs) => marketPlanStatus(pack.plan, {
+  asOf: pack.plan.asOf || at, nowMs, bars: state.mtf, last: state.ticker?.last,
+});
+
+function setStatusRow(row, kind, label, text) {
+  row.className = 'ai-status is-' + kind;
+  if (row.firstChild.textContent !== label) row.firstChild.textContent = label;
+  if (row.lastChild.textContent !== text) row.lastChild.textContent = text;
+}
+
+// 用最新 K 线核对结论是否还成立。只改状态文字，不重画整个结果，避免打断滚动和选字
+function refreshAiStatus() {
+  const nowMs = Date.now();
+  const id = mkt().id;
+  const drawn = activeAiDrawn() && state.aiDrawnByMkt[id];
   const dot = $('aiLiveDot');
-  const drawn = activeAiDrawn();
-  if (btn) {
-    btn.setAttribute('aria-pressed', String(!!state.aiOpen));
+  const drawnStatus = drawn && planStatus(drawn, drawn.sourceAt, nowMs);
+  const expired = !!drawnStatus && ['broken', 'old'].includes(drawnStatus.kind);
+  dot.hidden = !drawn;
+  dot.classList.toggle('is-warn', expired);
+  dot.title = expired ? '图上的 AI 点位' + drawnStatus.label + '：' + drawnStatus.text : '';
+
+  const pack = state.aiByMkt[id];
+  const box = $('aiResult');
+  const row = box.querySelector('.ai-status[role]');
+  if (!pack || !state.aiOpen || !row) return;
+  const status = planStatus(pack, pack.updatedAt, nowMs);
+  const stage = status.kind === 'broken' ? null : marketStage(pack.plan, { nowMs, bars: state.mtf });
+  box.classList.toggle('is-broken', status.kind === 'broken');
+  setStatusRow(row, status.kind, status.label, status.text + (stage ? '。' + stage.text : ''));
+  for (const el of box.querySelectorAll('[data-day-side]')) {
+    const idea = pack.day.plan.ideas.find((x) => String(x.side) === el.dataset.daySide);
+    const step = dayIdeaStatus(idea, pack.day.plan, { nowMs, bars: state.mtf, last: state.ticker?.last });
+    setStatusRow(el, step.kind, step.label, step.text);
   }
-  if (dot) {
-    dot.hidden = !drawn;
-  }
+  const chip = box.querySelector('.ai-stage');
+  chip.hidden = !stage;
+  chip.className = 'ai-stage' + (stage ? ' is-' + stage.kind : '');
+  if (chip.textContent !== (stage?.label || '')) chip.textContent = stage?.label || '';
 }
 
 export function renderAiPanel() {
-  renderAiTopButton();
   const box = $('aiPanel');
-  if (!box) return;
+  const btn = $('btnAi');
+  if (!box || !btn) return;
+  btn.setAttribute('aria-pressed', String(state.aiOpen));
+  box.hidden = !state.aiOpen;
   if (!state.aiOpen) {
-    box.hidden = true;
-    box.classList.remove('is-placed');
+    refreshAiStatus();
     return;
   }
-  box.hidden = false;
 
-  const folded = !!state.aiCollapsed;
+  const folded = state.aiCollapsed;
   box.classList.toggle('is-folded', folded);
-  const foldBtn = $('btnAiFold');
-  if (foldBtn) {
-    foldBtn.setAttribute('aria-expanded', String(!folded));
-    foldBtn.textContent = folded ? '展开' : '收起';
-  }
-
+  $('btnAiFold').setAttribute('aria-expanded', String(!folded));
+  $('btnAiFold').textContent = folded ? '展开' : '收起';
   const m = mkt();
-  const ctxChip = $('aiCtxChip');
-  if (ctxChip) {
-    ctxChip.textContent = m.symbol + ' · ' + (TF_NAMES[state.tf] || state.tf);
-  }
-
+  $('aiCtxChip').textContent = m.symbol;
   syncAiConfigInputs();
 
-  const curPack = state.aiByMkt && state.aiByMkt[m.id];
-  const drawnPack = state.aiDrawnByMkt && state.aiDrawnByMkt[m.id];
-  const hasPlan = !!(curPack && curPack.plan);
-  const hasDrawn = !!(drawnPack && drawnPack.plan);
-  const matchedDraw = isSameDrawn(curPack, drawnPack);
-
-  const runBtn = $('btnAiRun');
-  if (runBtn) {
-    if (state.aiBusy) {
-      const sec = Math.max(0, Math.floor((Date.now() - busyStartedAt) / 1000));
-      runBtn.textContent = '分析中 ' + (sec > 0 ? sec + 's · ' : '') + '取消';
-      runBtn.classList.add('is-busy');
-    } else {
-      runBtn.textContent = hasPlan ? '重新分析' : '开始分析';
-      runBtn.classList.remove('is-busy');
-    }
-  }
-
-  const drawBtn = $('btnAiDraw');
-  if (drawBtn) {
-    drawBtn.disabled = !hasPlan;
-    drawBtn.setAttribute('aria-pressed', String(matchedDraw));
-    drawBtn.textContent = matchedDraw ? '已绘制' : '绘制';
-  }
-
-  const clearBtn = $('btnAiClear');
-  if (clearBtn) {
-    clearBtn.hidden = !hasDrawn;
-  }
-
-  const emptyEl = $('aiEmpty');
-  const resEl = $('aiResult');
-  if (!hasPlan) {
-    if (emptyEl) emptyEl.hidden = false;
-    if (resEl) resEl.hidden = true;
-    if (!state.aiDrag) applyAiPos(false);
-    return;
-  }
-
-  if (emptyEl) emptyEl.hidden = true;
-  if (resEl) resEl.hidden = false;
-
-  const plan = curPack.plan;
-  const d = m.digits;
-
-  const dirBadge = $('aiDirBadge');
-  if (dirBadge) {
-    dirBadge.textContent = plan.directionLabel || '观望';
-    dirBadge.className = 'ai-dir-badge ' + (
-      plan.direction === 'long' ? 'is-up' : (plan.direction === 'short' ? 'is-dn' : 'is-wait')
-    );
-  }
-
-  const typeEl = $('aiOrderType');
-  if (typeEl) typeEl.textContent = plan.orderType || '--';
-
-  const confEl = $('aiConfidence');
-  if (confEl) {
-    if (plan.confidence != null) {
-      confEl.hidden = false;
-      confEl.textContent = '置信 ' + plan.confidence + '%';
-    } else {
-      confEl.hidden = true;
-    }
-  }
-
-  const metaEl = $('aiMeta');
-  if (metaEl) {
-    const timeStr = curPack.updatedAt ? fmtHms(Math.floor(curPack.updatedAt / 1000)) : '';
-    const sentTfs = Array.isArray(plan.selectedTfs) ? plan.selectedTfs : [];
-    const tfDesc = sentTfs.length
-      ? (sentTfs.map((t) => TF_NAMES[t] || t).join('/') + (plan.barCount ? ('(' + plan.barCount + '根)') : ''))
-      : '仅盘口报价';
-    metaEl.textContent = [m.symbol, tfDesc, timeStr].filter(Boolean).join(' · ');
-  }
-
-  const entryEl = $('aiEntryVal');
-  const entrySub = $('aiEntrySub');
-  if (entryEl) entryEl.textContent = plan.entry != null ? px(plan.entry, d) : '--';
-  if (entrySub) {
-    if (plan.entryZone && plan.entryZone.length === 2) {
-      entrySub.textContent = '区间 ' + px(plan.entryZone[0], d) + '–' + px(plan.entryZone[1], d);
-      entrySub.hidden = false;
-    } else {
-      entrySub.textContent = '';
-      entrySub.hidden = true;
-    }
-  }
-
-  const slEl = $('aiSlVal');
-  const slSub = $('aiSlSub');
-  if (slEl) slEl.textContent = plan.sl != null ? px(plan.sl, d) : '--';
-  if (slSub) {
-    if (plan.entry != null && plan.sl != null) {
-      const dist = Math.abs(plan.entry - plan.sl);
-      slSub.textContent = '风控距离 ' + px(dist, d);
-      slSub.hidden = false;
-    } else {
-      slSub.textContent = '';
-      slSub.hidden = true;
-    }
-  }
-
-  const tpEl = $('aiTpVal');
-  const tpSub = $('aiTpSub');
-  if (tpEl) {
-    tpEl.textContent = plan.tp1 != null ? ('TP1 ' + px(plan.tp1, d)) : '--';
-  }
-  if (tpSub) {
-    if (plan.tp2 != null) {
-      tpSub.textContent = 'TP2 ' + px(plan.tp2, d);
-      tpSub.hidden = false;
-    } else {
-      tpSub.textContent = '';
-      tpSub.hidden = true;
-    }
-  }
-
-  const rrEl = $('aiRrVal');
-  const trendEl = $('aiTrendSub');
-  if (rrEl) rrEl.textContent = plan.rr || '--';
-  if (trendEl) {
-    trendEl.textContent = plan.trend || '';
-    trendEl.hidden = !plan.trend;
-  }
-
-  // 压力位（从高到低排在上方，贴合盘口阶梯直觉）与支撑位（从高到低排在下方）
-  const srListEl = $('aiSrList');
-  if (srListEl) {
-    const rows = [];
-    const resDesc = (plan.resistances || []).slice().map((r, i) => ({
-      tag: 'R' + (i + 1),
-      cls: 'is-res',
-      price: r.price,
-      strength: r.strength || '中',
-      note: r.note || '压力位',
-    })).reverse();
-
-    resDesc.forEach((r) => {
-      rows.push(
-        '<div class="ai-sr-row is-res">' +
-          '<span class="ai-sr-tag">' + escHtml(r.tag) + '</span>' +
-          '<b class="ai-sr-px num">' + escHtml(px(r.price, d)) + '</b>' +
-          '<span class="ai-sr-str">' + escHtml(r.strength) + '</span>' +
-          '<span class="ai-sr-note" title="' + escHtml(r.note) + '">' + escHtml(r.note) + '</span>' +
-        '</div>'
-      );
-    });
-
-    (plan.supports || []).forEach((s, i) => {
-      const note = s.note || '支撑位';
-      rows.push(
-        '<div class="ai-sr-row is-sup">' +
-          '<span class="ai-sr-tag">S' + (i + 1) + '</span>' +
-          '<b class="ai-sr-px num">' + escHtml(px(s.price, d)) + '</b>' +
-          '<span class="ai-sr-str">' + escHtml(s.strength || '中') + '</span>' +
-          '<span class="ai-sr-note" title="' + escHtml(note) + '">' + escHtml(note) + '</span>' +
-        '</div>'
-      );
-    });
-
-    srListEl.innerHTML = rows.length
-      ? rows.join('')
-      : '<div class="ai-sr-empty">本次未返回独立支撑压力列表</div>';
-  }
-
-  const trigWrap = $('aiTriggerRow');
-  const trigText = $('aiTriggerText');
-  if (trigWrap && trigText) {
-    trigWrap.hidden = !plan.trigger;
-    trigText.textContent = plan.trigger || '';
-  }
-
-  const sumWrap = $('aiSummaryRow');
-  const sumText = $('aiSummaryText');
-  if (sumWrap && sumText) {
-    sumWrap.hidden = !plan.summary;
-    sumText.textContent = plan.summary || '';
-  }
-
-  if (!state.aiDrag) applyAiPos(false);
+  const pack = state.aiByMkt[m.id];
+  const drawn = state.aiDrawnByMkt[m.id];
+  const same = !!(pack && drawn && pack.updatedAt === drawn.sourceAt);
+  renderRunButton(!!pack);
+  $('btnAiDraw').disabled = !pack;
+  $('btnAiDraw').setAttribute('aria-pressed', String(same));
+  $('btnAiDraw').textContent = same ? '已标到图上' : '标到图上';
+  $('btnAiClear').hidden = !drawn;
+  $('aiEmpty').hidden = !!pack;
+  $('aiResult').hidden = !pack;
+  $('aiShare').hidden = !pack;
+  $('aiResult').innerHTML = pack ? resultHtml(pack) : '';
+  refreshAiStatus();
+  applyAiPos();
 }
 
-function collectExtraStructureContext() {
-  const out = {};
-  try {
-    if (mkt().hasSession) {
-      const sess = sessSnapshot(Date.now());
-      if (sess && sess.summary) out.tradingSession = sess.summary;
-    }
-  } catch (e) {}
-  return out;
-}
-
-async function prepareKlinesForAi(cfg) {
-  const chartBars = barsForChart();
-  if ((!chartBars || !chartBars.length) && !(state.ticker && state.ticker.last != null)) {
-    throw new Error('当前尚未加载行情数据，请稍候重试');
-  }
-
-  const wantedCount = normalizeAiBarCount(cfg.barCount);
-  const selectedTfs = resolveSelectedAiTfs({
-    tf: state.tf,
-    extraTfs: cfg.extraTfs,
-    includeMainTf: cfg.includeMainTf !== false,
-  });
-
-  if (!selectedTfs.length) {
-    return {
-      selectedTfs: [],
-      extraKlines: {},
-    };
-  }
-
-  const livePx = state.ticker && state.ticker.last;
-  const tasks = [];
-  const extraKlines = {};
-
-  selectedTfs.forEach((tfId) => {
-    if (tfId === state.tf && chartBars && chartBars.length) {
-      extraKlines[tfId] = chartBars;
-      if (!state.paused && chartBars.length < wantedCount) {
-        tasks.push(
-          ensureBars(tfId, wantedCount)
-            .then((parsed) => {
-              if (parsed && parsed.length > chartBars.length) {
-                extraKlines[tfId] = (state.wsOk && streamTfs().indexOf(tfId) >= 0)
-                  ? parsed
-                  : mergeLive(parsed, livePx);
-              }
-            })
-            .catch(() => {})
-        );
-      }
-      return;
-    }
-
-    const cached = Array.isArray(state.mtf[tfId]) ? state.mtf[tfId] : [];
-    if (cached.length) {
-      extraKlines[tfId] = mergeLive(cached, livePx);
-    }
-    if (!state.paused && !barsReady(tfId, wantedCount)) {
-      tasks.push(
-        ensureBars(tfId, wantedCount)
-          .then((parsed) => {
-            if (parsed && parsed.length) extraKlines[tfId] = mergeLive(parsed, livePx);
-          })
-          .catch(() => {})
-      );
-    }
-  });
-
-  if (tasks.length) {
-    await Promise.all(tasks);
-  }
-
-  return {
-    selectedTfs: selectedTfs,
-    extraKlines: extraKlines,
+async function collectInput(cfg, signal) {
+  const market = mkt();
+  const reqId = state.reqId;
+  const bars = {};
+  const tfs = [...MARKET_TFS, ...Object.keys(CONTEXT_BARS)];
+  const [feed] = await Promise.all([
+    fetchMarketNews(signal),
+    // 多取一根，去掉未收盘的那根后仍够数
+    ...tfs.map((tf) => ensureBars(tf, Math.max(CONTEXT_BARS[tf] || cfg.barCount, DAY_BARS[tf] || 0) + 1)
+      .then((list) => { bars[tf] = list; }, () => {})),
+  ]);
+  if (reqId !== state.reqId || market !== mkt()) throw new Error('分析期间切换了品种，请重新分析');
+  const nowMs = Date.now();
+  const calendar = patternCalendarAt(nowMs / 1000);
+  const common = {
+    market, bars, feed, nowMs, ticker: state.ticker, barCount: cfg.barCount,
+    calendar: [calendar.event && '正在公布：' + calendar.event, calendar.next && '下一次：' + calendar.next].filter(Boolean).join('；'),
   };
+  const input = buildMarketInput(common);
+  try {
+    return { input, dayInput: buildDayInput(common) };
+  } catch (error) {
+    return { input, dayError: error.message };
+  }
+}
+
+// 日内点位出错时只影响它自己的板块
+async function requestDay(cfg, { dayInput, dayError }, guide, signal) {
+  if (!dayInput) return { error: dayError };
+  try {
+    return { plan: parseDayPlan((await requestMarketAnalysis(cfg, dayInput.text, signal, { kind: 'day', guide })).text, dayInput) };
+  } catch (error) {
+    // 旧版本机服务不认识日内请求，会套用短线提示词，返回的是短线格式
+    if (cfg.relay && Array.isArray(error.seen?.trends)) error = new NewsAiError('outdated');
+    return { error: marketErrorText(error).replace(/。$/, '') };
+  }
 }
 
 export async function runAiAnalysis() {
-  if (state.aiBusy && activeAbort) {
-    activeAbort.abort();
+  if (state.aiBusy) {
+    activeAbort?.abort();
     return;
   }
-
-  const cfg = readConfigFromInputs();
-  const baseKlines = barsForChart();
-  if ((!baseKlines || !baseKlines.length) && !(state.ticker && state.ticker.last != null)) {
-    setAiMsg('当前尚未加载行情数据，请稍候重试', 'err');
+  const cfg = Object.assign({}, state.aiConfig, { relay: state.aiConfig.relay && canRelay() });
+  if (!cfg.url || !cfg.model) {
+    $('aiCfgDetails').open = true;
+    setAiMsg('请先填写接口地址和模型名称', 'err');
     return;
   }
-
   const m = mkt();
-  const tf = state.tf;
-  const plannedTfs = resolveSelectedAiTfs({
-    tf: tf,
-    extraTfs: cfg.extraTfs,
-    includeMainTf: cfg.includeMainTf !== false,
-  });
+  const guides = { ...state.aiPrompts };
   const ctrl = new AbortController();
+  const dayCtrl = new AbortController();
   activeAbort = ctrl;
   state.aiBusy = true;
   busyStartedAt = Date.now();
-  const prepDesc = plannedTfs.length
-    ? (plannedTfs.map((t) => TF_NAMES[t] || t).join('/') + '（各 ' + cfg.barCount + ' 根 K 线）')
-    : '实时盘口报价（未附带 K 线）';
-  setAiMsg('正在准备 ' + prepDesc + '并请求 AI 分析…', '');
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; ctrl.abort(); }, REQUEST_TIMEOUT);
+  busyTickTimer = setInterval(() => renderRunButton(false), 1000);
+  setAiMsg('正在读取 K 线和新闻…', '');
   renderAiPanel();
 
-  if (busyTickTimer) clearInterval(busyTickTimer);
-  busyTickTimer = setInterval(() => {
-    if (!state.aiBusy) return;
-    renderAiPanel();
-  }, 1000);
-
   try {
-    const prepared = await prepareKlinesForAi(cfg);
-    if (ctrl.signal.aborted) {
-      const abortErr = new Error('Aborted');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
-
-    const plan = await requestAiMarketAnalysis(
-      cfg,
-      {
-        market: m,
-        tf: tf,
-        ticker: state.ticker || (baseKlines && baseKlines.length ? { last: baseKlines[baseKlines.length - 1].c } : null),
-        klines: [],
-        mtf: {},
-        extraKlines: prepared.extraKlines,
-        barCount: cfg.barCount,
-        extraTfs: cfg.extraTfs,
-        includeMainTf: cfg.includeMainTf !== false,
-        extra: collectExtraStructureContext(),
-      },
-      { signal: ctrl.signal }
-    );
-
-    const now = Date.now();
-    if (!state.aiByMkt || typeof state.aiByMkt !== 'object') state.aiByMkt = {};
-    state.aiByMkt[m.id] = {
-      plan: plan,
-      tf: tf,
-      updatedAt: now,
-      model: plan.model || cfg.model,
-    };
+    const pack = await collectInput(cfg, ctrl.signal);
+    const { input } = pack;
+    ctrl.signal.throwIfAborted();
+    setAiMsg('已发送 ' + Object.keys(input.sent).map((tf) => tf + ' ' + input.sent[tf] + ' 根').join('、') +
+      (input.context.length ? '、' + input.context.join('/') + ' 摘要' : '') +
+      ' 和 ' + input.news.length + ' 条新闻标题' + (pack.dayInput ? '，日内点位另发一份 15 分至日线' : '') + '，等待模型回复…', '');
+    const dayJob = requestDay(cfg, pack, guides.day, AbortSignal.any([ctrl.signal, dayCtrl.signal]));
+    const answer = await requestMarketAnalysis(cfg, input.text, ctrl.signal, { kind: 'market', guide: guides.market });
+    ctrl.signal.throwIfAborted();
+    const plan = parseMarketAnalysis(answer.text, input);
+    const day = await dayJob;
+    ctrl.signal.throwIfAborted();
+    state.aiByMkt[m.id] = { plan, day, custom: customPromptNames(guides), updatedAt: Date.now(), model: cfg.model };
     saveAiData();
-
-    // 分析成功后自动收起配置栏，聚焦展示价位与绘制按钮
-    const cfgDetails = $('aiCfgDetails');
-    if (cfgDetails && cfgDetails.open) {
-      cfgDetails.open = false;
-    }
-
-    const sentCounts = plan.sentBarCounts || {};
-    const sentKeys = Object.keys(sentCounts);
-    const sentDesc = sentKeys.length
-      ? ('已传递 ' + sentKeys.map((k) => (TF_NAMES[k] || k) + ' ' + sentCounts[k] + '根').join('、'))
-      : '仅传递实时盘口报价，未附带 K 线';
-    const note = plan.downgradedReasoning
-      ? '分析完成（默认推理模式 · ' + sentDesc + '）。点击「绘制」可在 K 线图标记价格。'
-      : '分析完成（' + sentDesc + '），共识别 ' + plan.levels.length + ' 个关键价位，点击「绘制」标记到 K 线图。';
-    setAiMsg(note, 'ok');
-  } catch (err) {
-    if (err && err.name === 'AbortError') {
-      setAiMsg('已取消本次 AI 分析', '');
-    } else {
-      setAiMsg((err && err.message) ? err.message : String(err), 'err');
-    }
+    $('aiCfgDetails').open = false;
+    setAiMsg('分析完成' + (answer.downgraded ? '。该模型不支持所选推理强度，已按默认设置分析' : ''), 'ok');
+  } catch (error) {
+    if (ctrl.signal.aborted) setAiMsg(timedOut ? '分析超时。可降低推理强度或减少 K 线根数' : '已取消本次分析', timedOut ? 'err' : '');
+    else setAiMsg(marketErrorText(error), 'err');
   } finally {
-    if (busyTickTimer) {
-      clearInterval(busyTickTimer);
-      busyTickTimer = 0;
-    }
-    if (activeAbort === ctrl) activeAbort = null;
+    dayCtrl.abort();
+    clearTimeout(timeout);
+    clearInterval(busyTickTimer);
+    activeAbort = null;
     state.aiBusy = false;
     renderAiPanel();
   }
 }
 
-export function drawAiLevelsOnChart() {
-  const m = mkt();
-  const curPack = state.aiByMkt && state.aiByMkt[m.id];
-  if (!curPack || !curPack.plan) {
-    setAiMsg('请先运行 AI 分析获取价位后再绘制', 'err');
-    return false;
-  }
-
-  const levels = buildAiChartLevels(curPack.plan, m.digits);
-  if (!levels.length) {
-    setAiMsg('当前分析结果中没有可绘制的价位', 'err');
-    return false;
-  }
-
-  const planCopy = Object.assign({}, curPack.plan, { levels: levels });
-  if (!state.aiDrawnByMkt || typeof state.aiDrawnByMkt !== 'object') state.aiDrawnByMkt = {};
-  state.aiDrawnByMkt[m.id] = {
-    plan: planCopy,
-    tf: curPack.tf || state.tf,
-    drawnAt: Date.now(),
-    sourceAt: curPack.updatedAt || Date.now(),
-  };
-  saveAiData();
-
-  // 复位纵向价格拖拽偏移并刷新主图比例，确保标记价位立刻清晰呈现
-  state.priceOffset = 0;
+function redraw() {
   state.chartScale = null;
-  const klines = barsForChart();
-  drawChart(klines, state.ticker, state.hover);
-  setAiMsg('已在 ' + m.symbol + ' K 线图上标记 ' + levels.length + ' 条 AI 价位线', 'ok');
+  drawChart(barsForChart(), state.ticker, state.hover);
   renderAiPanel();
+}
+
+export function drawAiLevelsOnChart() {
+  const id = mkt().id;
+  const pack = state.aiByMkt[id];
+  if (!pack) return false;
+  state.aiDrawnByMkt[id] = { plan: pack.plan, sourceAt: pack.updatedAt, drawnAt: Date.now() };
+  saveAiData();
+  // 复位纵向拖拽偏移，确保标记价位在视野内
+  state.priceOffset = 0;
+  redraw();
   return true;
 }
 
 export function clearAiLevelsFromChart() {
-  const m = mkt();
-  if (state.aiDrawnByMkt && state.aiDrawnByMkt[m.id]) {
-    delete state.aiDrawnByMkt[m.id];
-    saveAiData();
-  }
-  state.chartScale = null;
-  const klines = barsForChart();
-  drawChart(klines, state.ticker, state.hover);
-  setAiMsg('已清除 K 线图上的 AI 价格标记', '');
-  renderAiPanel();
+  delete state.aiDrawnByMkt[mkt().id];
+  saveAiData();
+  redraw();
 }
 
-export function toggleAiPanel(forceOpen) {
-  state.aiOpen = typeof forceOpen === 'boolean' ? forceOpen : !state.aiOpen;
-  if (state.aiOpen) {
-    const cfg = normalizeAiConfig(state.aiConfig);
-    const hasCurPlan = !!(state.aiByMkt && state.aiByMkt[mkt().id] && state.aiByMkt[mkt().id].plan);
-    const cfgDetails = $('aiCfgDetails');
-    if (cfgDetails) {
-      cfgDetails.open = !(cfg.url && cfg.model && hasCurPlan);
+async function exportShot(copy) {
+  const m = mkt();
+  const pack = state.aiByMkt[m.id];
+  if (!pack) return;
+  const buttons = [$('btnAiCopy'), $('btnAiSave')];
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    refreshAiStatus();
+    const shot = renderShot('AI 行情分析 · ' + m.symbol, $('aiResult'),
+      document.querySelector('#aiBody > .ai-foot').textContent + ' 图片生成于 ' + stampBj(Date.now()));
+    if (copy) {
+      await copyShot(shot);
+      setAiMsg('图片已复制，可直接粘贴', 'ok');
+    } else {
+      const p = tzParts('Asia/Shanghai', new Date(pack.updatedAt));
+      const stamp = [p.y, p.mo, p.d].map((v) => String(v).padStart(2, '0')).join('') + '-' + fmtBj(pack.updatedAt).replace(':', '');
+      downloadShot(await shot, 'AI行情分析-' + m.symbol + '-' + stamp + '.png');
+      setAiMsg('图片已开始下载', 'ok');
     }
+  } catch (error) {
+    setAiMsg(error.name === 'NotAllowedError' ? '浏览器拒绝写入剪贴板，请允许剪贴板权限，或改用「下载图片」' :
+      '图片导出失败：' + error.message, 'err');
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
   }
-  renderAiPanel();
 }
 
 function endAiDrag(e) {
-  if (!state.aiDrag) return;
-  if (e && state.aiDrag.id != null && e.pointerId != null && e.pointerId !== state.aiDrag.id) return;
-  const drag = state.aiDrag;
+  if (!state.aiDrag || e.pointerId !== state.aiDrag.id) return;
   state.aiDrag = null;
-  const box = $('aiPanel');
-  const handle = $('aiDrag');
-  try { if (handle && drag.id != null) handle.releasePointerCapture(drag.id); } catch (err) {}
-  if (box) box.classList.remove('is-dragging');
+  $('aiPanel').classList.remove('is-dragging');
   document.body.classList.remove('is-float-drag');
   saveAiPos();
+  applyAiPos();
+}
+
+function bindDrag() {
+  const box = $('aiPanel');
+  const handle = $('aiDrag');
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || isMobile() || e.target.closest('button')) return;
+    e.preventDefault();
+    const r = box.getBoundingClientRect();
+    state.aiDrag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+    box.classList.add('is-dragging');
+    document.body.classList.add('is-float-drag');
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!state.aiDrag || e.pointerId !== state.aiDrag.id) return;
+    state.aiPos = clampAiPos(e.clientX - state.aiDrag.dx, e.clientY - state.aiDrag.dy);
+    box.style.left = state.aiPos.x + 'px';
+    box.style.top = state.aiPos.y + 'px';
+  });
+  handle.addEventListener('pointerup', endAiDrag);
+  handle.addEventListener('pointercancel', endAiDrag);
+  handle.addEventListener('dblclick', (e) => {
+    if (isMobile() || e.target.closest('button')) return;
+    state.aiPos = null;
+    saveAiPos();
+    applyAiPos();
+  });
+  window.addEventListener('resize', applyAiPos);
 }
 
 export function bindAiPanel() {
-  const topBtn = $('btnAi');
-  const box = $('aiPanel');
-  const handle = $('aiDrag');
-  const foldBtn = $('btnAiFold');
-  const closeBtn = $('btnAiClose');
-  const runBtn = $('btnAiRun');
-  const drawBtn = $('btnAiDraw');
-  const clearBtn = $('btnAiClear');
-  const keyVisBtn = $('btnAiKeyVis');
-  const keyInp = $('aiKey');
-
-  if (topBtn) {
-    topBtn.addEventListener('click', () => toggleAiPanel());
-  }
-
-  if (foldBtn) {
-    foldBtn.addEventListener('click', () => {
-      state.aiCollapsed = !state.aiCollapsed;
-      renderAiPanel();
-    });
-  }
-
-  if (closeBtn) {
-    closeBtn.addEventListener('click', () => toggleAiPanel(false));
-  }
-
-  ['aiUrl', 'aiKey', 'aiModel', 'aiBarCount'].forEach((id) => {
-    const el = $(id);
-    if (!el) return;
-    el.addEventListener('change', () => readConfigFromInputs());
-    el.addEventListener('blur', () => readConfigFromInputs());
+  $('btnAi').addEventListener('click', () => {
+    state.aiOpen = !state.aiOpen;
+    if (state.aiOpen) $('aiCfgDetails').open = !(state.aiConfig.url && state.aiConfig.model);
+    renderAiPanel();
+    if (state.aiOpen && isMobile()) $('aiPanel').scrollIntoView({ block: 'start' });
   });
-
+  $('btnAiClose').addEventListener('click', () => {
+    state.aiOpen = false;
+    renderAiPanel();
+    $('btnAi').focus();
+  });
+  $('btnAiFold').addEventListener('click', () => {
+    state.aiCollapsed = !state.aiCollapsed;
+    renderAiPanel();
+  });
+  $('aiUrl').addEventListener('change', (e) => updateConfig({ url: e.target.value }));
+  $('aiKey').addEventListener('change', (e) => updateConfig({ key: e.target.value }));
+  $('aiModel').addEventListener('change', (e) => updateConfig({ model: e.target.value }));
+  $('aiRemember').addEventListener('change', (e) => updateConfig({ rememberKey: e.target.checked }));
+  $('aiRelay').addEventListener('change', (e) => updateConfig({ relay: e.target.checked }));
   document.querySelectorAll('button[data-ai-bars]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.aiConfig.barCount = normalizeAiBarCount(btn.dataset.aiBars);
-      const barInp = $('aiBarCount');
-      if (barInp) barInp.value = String(state.aiConfig.barCount);
-      saveAiConfig();
-      syncAiConfigInputs();
-    });
+    btn.addEventListener('click', () => updateConfig({ barCount: normalizeAiBarCount(btn.dataset.aiBars) }));
   });
-
-  const mainTfBtn = $('btnAiMainTf');
-  if (mainTfBtn) {
-    mainTfBtn.addEventListener('click', () => {
-      state.aiConfig.includeMainTf = state.aiConfig.includeMainTf === false;
-      saveAiConfig();
-      syncAiConfigInputs();
-    });
-  }
-
-  document.querySelectorAll('button[data-ai-extra-tf]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tfId = btn.dataset.aiExtraTf;
-      const cur = new Set(normalizeAiExtraTfs(state.aiConfig.extraTfs));
-      if (cur.has(tfId)) cur.delete(tfId);
-      else cur.add(tfId);
-      state.aiConfig.extraTfs = normalizeAiExtraTfs(Array.from(cur));
-      saveAiConfig();
-      syncAiConfigInputs();
-    });
-  });
-
-  if (keyVisBtn && keyInp) {
-    keyVisBtn.addEventListener('click', () => {
-      const show = keyInp.type === 'password';
-      keyInp.type = show ? 'text' : 'password';
-      keyVisBtn.setAttribute('aria-pressed', String(show));
-      keyVisBtn.textContent = show ? '隐藏' : '显示';
-    });
-  }
-
   document.querySelectorAll('button[data-ai-reasoning]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.aiConfig.reasoning = normalizeAiReasoning(btn.dataset.aiReasoning);
-      saveAiConfig();
-      syncAiConfigInputs();
-    });
+    btn.addEventListener('click', () => updateConfig({ reasoning: normalizeAiReasoning(btn.dataset.aiReasoning) }));
   });
-
-  if (runBtn) {
-    runBtn.addEventListener('click', () => runAiAnalysis());
-  }
-
-  if (drawBtn) {
-    drawBtn.addEventListener('click', () => drawAiLevelsOnChart());
-  }
-
-  if (clearBtn) {
-    clearBtn.addEventListener('click', () => clearAiLevelsFromChart());
-  }
-
-  if (handle && box) {
-    handle.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      if (window.matchMedia('(max-width: 768px)').matches) return;
-      if (e.target && e.target.closest && e.target.closest('button')) return;
-      e.preventDefault();
-      const r = box.getBoundingClientRect();
-      state.aiDrag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
-      box.classList.add('is-dragging');
-      document.body.classList.add('is-float-drag');
-      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-    handle.addEventListener('pointermove', (e) => {
-      if (!state.aiDrag || e.pointerId !== state.aiDrag.id) return;
-      state.aiPos = clampAiPos(e.clientX - state.aiDrag.dx, e.clientY - state.aiDrag.dy);
-      applyAiPos(false);
-    });
-    handle.addEventListener('pointerup', endAiDrag);
-    handle.addEventListener('pointercancel', endAiDrag);
-    handle.addEventListener('dblclick', (e) => {
-      if (window.matchMedia('(max-width: 768px)').matches) return;
-      if (e.target && e.target.closest && e.target.closest('button')) return;
-      e.preventDefault();
-      state.aiPos = null;
-      applyAiPos(true);
-    });
-  }
-
-  window.addEventListener('resize', () => {
-    if (state.aiDrag) return;
-    applyAiPos(false);
+  $('btnAiRun').addEventListener('click', runAiAnalysis);
+  $('btnAiDraw').addEventListener('click', drawAiLevelsOnChart);
+  $('btnAiClear').addEventListener('click', clearAiLevelsFromChart);
+  $('btnAiCopy').addEventListener('click', () => exportShot(true));
+  $('btnAiSave').addEventListener('click', () => exportShot(false));
+  bindAiPrompts((stored) => {
+    syncAiConfigInputs();
+    setAiMsg(stored ? '提示词已保存，下次分析时生效' : '提示词仅在当前页面有效，浏览器没有允许保存', stored ? 'ok' : 'err');
   });
-
+  bindDrag();
   renderAiPanel();
+  setInterval(refreshAiStatus, STATUS_MS);
 }

@@ -11,11 +11,11 @@ tests.push('pattern-news-responses.mjs');
 tests.push('pattern-comparison.mjs', 'pattern-trend-replay.mjs');
 tests.push('pattern-news-schedule.mjs', 'pattern-breakdown.mjs');
 tests.push('research-metrics.mjs', 'research-entry.mjs', 'research-exits.mjs', 'research-walk.mjs');
-tests.push('research-sources.mjs');
+tests.push('research-sources.mjs', 'ai-market.mjs', 'ai-status.mjs', 'ai-day.mjs');
 
 // 基线回归要开 headless Chrome，默认不跑。
 // 改动 src/ 之后建议跑一次：WITH_BROWSER=1 node tests/run-all.mjs
-if (process.env.WITH_BROWSER) tests.push('chart-wheel-fit.mjs', 'pattern-pages.mjs', 'pattern-news-ai-browser.mjs', 'research-panel.mjs', '_baseline/verify.mjs');
+if (process.env.WITH_BROWSER) tests.push('chart-wheel-fit.mjs', 'pattern-pages.mjs', 'pattern-news-ai-browser.mjs', 'ai-panel-browser.mjs', 'research-panel.mjs', '_baseline/verify.mjs');
 
 let failed = 0;
 for (let i = 0; i < tests.length; i++) {
