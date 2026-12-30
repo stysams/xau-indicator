@@ -273,7 +273,7 @@ export function collectSignalEvents(klines) {
     });
   }
 
-  return matchSignalsToFactors(dedupeSigs(out), klines, state.usidxBars);
+  return matchSignalsToFactors(dedupeSigs(out), klines, state.ind.usidx ? state.usidxBars : []);
 }
 
 export function drawSignalRail(svg, klines, vis, view, xForIndex) {

@@ -97,6 +97,7 @@ export async function openPage(opts) {
   if (!url) throw new Error('openPage 需要 url');
 
   const chrome = spawn(chromePath(), [
+    ...(opts.userDataDir ? ['--user-data-dir=' + opts.userDataDir] : []),
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking',
     `--remote-debugging-port=${port}`, '--window-size=1440,900', url,

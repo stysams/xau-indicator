@@ -63,14 +63,14 @@ export function loadBars(dataDir, mktId, tf) {
   return out;
 }
 
-export function runPlan(bars, mktId, tf, mode) {
+export function runPlan(bars, mktId, tf, mode, options) {
   const prev = { mkt: state.mkt, tf: state.tf };
   state.mkt = mktId;
   state.tf = tf;
   try {
     // 「现在」放在最后一根收盘之后，所有 K 线都按已收盘处理
     const now = (bars[bars.length - 1].t + 86400) * 1000;
-    return computePatternPlan(bars, null, now, mode);
+    return computePatternPlan(bars, null, now, mode, options);
   } finally {
     state.mkt = prev.mkt;
     state.tf = prev.tf;

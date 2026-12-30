@@ -40,11 +40,30 @@ export function applyTicker(row) {
   scheduleQuote();
 }
 
-export function applyBook(row) {
+// 黄金盘口按交易所毫秒时间排序。暂停或断线后，旧的买卖价不能再用于增强档。
+export function expireBook() {
+  if (state.mkt !== 'xau' || !state.ticker) return;
+  state.ticker.bookAt = 0;
+  state.ticker.bookReceivedAt = 0;
+}
+
+export function applyBook(row, messageTime) {
   if (rowSymbol(row) && rowSymbol(row) !== mkt().symbol) return;
   const t = state.ticker || {};
   const bid = row.bid != null ? row.bid : row.b;
   const ask = row.ask != null ? row.ask : row.a;
+  if (state.mkt === 'xau') {
+    const now = Date.now();
+    // TradFi 的行时间和消息时间实测均为毫秒，兼容只带秒级消息时间的数据。
+    const stamp = n(row.time ?? messageTime);
+    const at = stamp >= 1e9 && stamp < 1e10 ? stamp * 1000 : stamp;
+    // 单边更新也参与排序，避免随后到达的旧双边报价把它覆盖。
+    if (at > 0 && (at < t.bookEventAt || at > now + 1000)) return;
+    if (at > 0) t.bookEventAt = at;
+    const complete = at > 0 && n(bid) > 0 && n(ask) > n(bid);
+    t.bookAt = complete ? at : 0;
+    t.bookReceivedAt = complete ? now : 0;
+  }
   if (bid != null) t.bid = n(bid);
   if (ask != null) t.ask = n(ask);
   state.ticker = t;
@@ -56,6 +75,8 @@ export function applyUsidxCandle(row) {
   if (parsed.symbol !== 'USIDX') return;
   const bar = { t: n(row.t), o: n(row.o), h: n(row.h), l: n(row.l), c: n(row.c), v: n(row.v != null ? row.v : (row.volume != null ? row.volume : row.amount)) };
   if (!bar.t || bar.c == null) return;
+  // 在整分钟边界上，黄金和美元指数的收盘推送可能先后到达。
+  bar.w = row.w === true;
   if (pushUsidxBar(parsed.interval, bar)) scheduleChart();
 }
 
@@ -92,7 +113,7 @@ export function onWs(msg) {
   const rows = Array.isArray(msg.result) ? msg.result : (msg.result && typeof msg.result === 'object' ? [msg.result] : []);
   const ch = msg.channel || '';
   if (ch === 'tradfi.tickers' || ch === 'futures.tickers') rows.forEach(applyTicker);
-  else if (ch === 'tradfi.order_book' || ch === 'futures.book_ticker') rows.forEach(applyBook);
+  else if (ch === 'tradfi.order_book' || ch === 'futures.book_ticker') rows.forEach((row) => applyBook(row, msg.time));
   else if (ch === 'tradfi.candlesticks' || ch === 'futures.candlesticks') {
     rows.forEach((row) => {
       if (parseStreamName(row.n).symbol === 'USIDX') applyUsidxCandle(row);
@@ -163,6 +184,7 @@ export function scheduleReconnect() {
 
 export function disconnectWs() {
   state.wsWanted = false;
+  expireBook();
   stopPing();
   clearTimeout(state.reconn);
   if (state.ws) {
@@ -185,6 +207,7 @@ export function checkWsAlive(nowMs) {
 
 export function connectWs() {
   if (state.paused || location.protocol === 'file:') return;
+  expireBook();
   state.wsWanted = true;
   if (state.ws) {
     try { state.ws.onclose = null; state.ws.close(); } catch (e) {}
@@ -230,6 +253,7 @@ export function connectWs() {
     if (!state.wsWanted || state.ws !== ws) return;
     const opened = state.wsOk;
     state.wsOk = false;
+    expireBook();
     state.wsRoute = '';
     state.tickerLive = false;
     if (!opened && isDirect) {

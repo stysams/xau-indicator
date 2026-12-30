@@ -14,6 +14,20 @@ const FRESH_REST_MS = 15000;
 const usidxTf = () => (state.tf === '10s' ? '1m' : state.tf);
 const usidxCount = () => Math.min(state.limit, MAX_BARS);
 const canPush = () => mkt().kind !== 'perp';
+const patternNeedsUsidx = () => state.mkt === 'xau' && state.tf === '1m' && state.ind.pattern && state.patternMode === 'enhanced';
+const usidxNeeded = () => state.ind.usidx || patternNeedsUsidx();
+let pending = null;
+
+// 副图与黄金一分钟增强档共用一条订阅。只有两边都关闭时才释放历史、在途请求和推送。
+export async function syncPatternFeeds() {
+  if (!usidxNeeded()) {
+    if (!state.usidxSub && !state.usidxMeta && !state.usidxInflight && !state.usidxBars.length) return false;
+    clearUsidx();
+    return true;
+  }
+  if ((state.usidxMeta && state.usidxMeta.tf !== usidxTf()) || (pending && pending.tf !== usidxTf())) clearUsidx();
+  return loadUsidx();
+}
 
 export function usidxKlineUrl(tf, limit) {
   return '/api/v4/tradfi/symbols/' + SYMBOL + '/klines?kline_type=' + encodeURIComponent(tf) + '&limit=' + encodeURIComponent(limit);
@@ -26,8 +40,14 @@ export function usidxReady() {
 
 // 定时检查用：推送已衔接时不需要请求
 export function usidxDue(nowMs) {
-  if (!state.ind.usidx || usidxReady()) return false;
+  if (!usidxNeeded()) return false;
   const m = state.usidxMeta;
+  if (usidxReady()) {
+    // 黄金的推送仍在线时，美元指数也可能单独停止更新。增强档每分钟最多补拉一次。
+    const last = state.usidxBars.at(-1);
+    if (!patternNeedsUsidx() || nowMs - m.at < POLL_MS || (last && nowMs - last.t * 1000 < 2 * POLL_MS)) return false;
+    m.synced = false;
+  }
   if (state.wsOk && canPush()) return true;
   return !m || m.tf !== usidxTf() || nowMs - m.at >= POLL_MS;
 }
@@ -35,7 +55,7 @@ export function usidxDue(nowMs) {
 // 只订阅与主图同周期的 K 线；重新连接后传 reset 重新订阅
 export function syncUsidxSub(reset) {
   if (reset) state.usidxSub = '';
-  const want = state.ind.usidx && canPush() && state.wsOk ? usidxTf() : '';
+  const want = usidxNeeded() && canPush() && state.wsOk ? usidxTf() : '';
   if (want === state.usidxSub) return;
   const time = Math.floor(Date.now() / 1000);
   if (state.usidxSub) wsSend({ time: time, channel: 'tradfi.candlesticks', event: 'unsubscribe', payload: [state.usidxSub, SYMBOL] });
@@ -50,23 +70,33 @@ function syncUsidxTicker() {
 }
 
 export async function loadUsidx() {
-  if (!state.ind.usidx) return false;
+  if (!usidxNeeded()) return false;
   syncUsidxSub();
   if (usidxReady()) return true;
   if (state.usidxInflight) return false;
   const reqId = ++state.usidxReqId;
   const tf = usidxTf();
   const count = usidxCount();
+  const request = { tf, pushed: new Map() };
+  pending = request;
   let ok = false;
   state.usidxInflight = true;
   try {
     const raw = await getJson(usidxKlineUrl(tf, count), {
-      isStale: () => !state.ind.usidx || reqId !== state.usidxReqId,
+      isStale: () => !usidxNeeded() || reqId !== state.usidxReqId,
     });
-    if (!raw || !state.ind.usidx || reqId !== state.usidxReqId) return false;
+    if (!raw || !usidxNeeded() || reqId !== state.usidxReqId) return false;
     const bars = parseKlines(raw);
     if (tf === usidxTf()) {
-      state.usidxBars = bars;
+      if (!bars.length) return false;
+      // 初次加载和断档补拉期间可能恰好跨过收盘，保留推送的更新和新开的一根。
+      const merged = new Map(bars.map((b) => [b.t, b]));
+      const lastT = bars.at(-1).t;
+      if (state.usidxMeta?.tf === tf) {
+        for (const b of state.usidxBars) if (b.t > lastT) merged.set(b.t, b);
+      }
+      request.pushed.forEach((b, t) => merged.set(t, b));
+      state.usidxBars = [...merged.values()].sort((a, b) => a.t - b.t).slice(-MAX_BARS);
       state.usidxMeta = { tf: tf, asked: count, synced: true, at: Date.now() };
       syncUsidxTicker();
       ok = true;
@@ -74,6 +104,7 @@ export async function loadUsidx() {
   } catch (e) {
     return false;
   } finally {
+    if (pending === request) pending = null;
     if (reqId === state.usidxReqId) state.usidxInflight = false;
   }
   // 请求途中换了周期，按新周期重取
@@ -81,6 +112,7 @@ export async function loadUsidx() {
 }
 
 export function clearUsidx() {
+  pending = null;
   state.usidxReqId += 1;
   state.usidxInflight = false;
   state.usidxTicker = null;
@@ -91,8 +123,10 @@ export function clearUsidx() {
 
 // 推送的美元指数 K 线。返回 true 表示图上数据有更新
 export function pushUsidxBar(tf, bar) {
+  if (!usidxNeeded() || tf !== usidxTf()) return false;
+  if (pending?.tf === tf) pending.pushed.set(bar.t, bar);
   const m = state.usidxMeta;
-  if (!state.ind.usidx || !m || tf !== m.tf || !state.usidxBars.length) return false;
+  if (!m || tf !== m.tf || !state.usidxBars.length) return false;
   const last = state.usidxBars[state.usidxBars.length - 1];
   if (bar.t - last.t > tfSpanMs(tf) / 1000 && Date.now() - m.at > RESYNC_GAP_MS) m.synced = false;
   state.usidxBars = upsertBar(state.usidxBars, bar, MAX_BARS);

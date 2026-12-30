@@ -195,6 +195,8 @@ export const state = {
   _patternKey: '',
   _pattern: null,
   patternMode: 'classic',
+  patternNews: null,
+  patternNewsPause: false,
   patternPos: null,
   patternDrag: null,
   patternCollapsed: false,
@@ -206,8 +208,6 @@ export const state = {
   _patternLevelsKey: '',
   _patternLevels: null,
   patternRangeOn: true,
-  patternShapeOpen: false,
-  patternSetOpen: false,
   // 大周期出新信号时响一声
   patternBeep: true,
   _tfSignal: {},

@@ -80,6 +80,10 @@ export function mergeTicker(current, derived, live) {
   if (!live) {
     out.bid = null;
     out.ask = null;
+    if (out.bookAt) {
+      out.bookAt = 0;
+      out.bookReceivedAt = 0;
+    }
   }
   return out;
 }

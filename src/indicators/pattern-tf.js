@@ -34,12 +34,12 @@ function planOn(tf, bars, ticker, now, mode, opts) {
 }
 
 // 不切图读取某个大周期的计划，用推送维护的 K 线计算，设置与切到那张图时相同；没有 1h 规则的品种 1h 返回 null。
-// xaudz 只有 1 分钟，按经典档取
+// 仅适用于黄金一分钟的档位，大周期对照采用经典档。
 export function getTfSignal(tf, ticker) {
   const h1 = tf === '1h';
   if (h1 && !mkt().patternH1) return null;
   const cur = normalizePatternMode(state.patternMode);
-  const mode = cur === 'xaudz' ? 'classic' : cur;
+  const mode = cur === 'xaudz' || cur === 'enhanced' ? 'classic' : cur;
   const all = (state.mtf && state.mtf[tf]) || [];
   const bars = h1 ? all : all.slice(-state.limit);
   const daily = h1 ? ((state.mtf && state.mtf['1d']) || []) : null;

@@ -23,8 +23,8 @@ import { mtfLean } from './judge/votes.js';
 import { markStaleBars } from './net/kstore.js';
 import { loadMain, loadMtf, mainNeedsFetch, syncTicker } from './net/loader.js';
 import { barsForChart, parseKlines, parseStreamName, parseTicker } from './net/rest.js';
-import { clearUsidx, loadUsidx, usidxDue } from './net/usidx.js';
-import { checkWsAlive, connectWs, startPing, stopPing } from './net/ws.js';
+import { loadUsidx, markStaleUsidx, syncPatternFeeds, usidxDue } from './net/usidx.js';
+import { checkWsAlive, connectWs, expireBook, startPing, stopPing } from './net/ws.js';
 import { bindApiSource } from './net/source.js';
 import { $, FAST_LIMIT, H, LIVE_ANCHOR, PAD, W, mkt, state } from './state.js';
 import { evalFastSetup, fastNeeded, loadFast, refresh10sTail, spreadTooWide, stepFastTrade } from './trade/fast.js';
@@ -35,6 +35,9 @@ import { applyColor, endDrag, setChartMagnify, stepChartMagnify, switchMarket, s
 import { bindFacDrag, bindFacMenu, buildFacMenu, closeFacMenu, loadFac, refreshAfterFac, syncFacButtons } from './ui/factor-menu.js';
 import { bindFastFloat, loadFastPos } from './ui/fast-float.js';
 import { bindPatternFloat, loadPatternPos, renderPatternPanel } from './ui/pattern-float.js';
+import { bindPatternNews, currentPatternNews } from './net/pattern-news.js';
+import { bindPatternNewsAi } from './ui/pattern-news-ai.js';
+import { bindResearch } from './research/panel.js';
 import { IND_KEYS, applyBollCssVars, closeBollStyleMenu, closeIndMenu, defaultBollStyle, indMenuItems, loadInd, normalizeSrMode, onBollStyleChange, parseHexColor, refreshAfterInd, resetBollStyle, saveInd, setIndMenu, setManualSrText, syncIndButtons, toggleBollStyleMenu, toggleIndMenu } from './ui/indicator-menu.js';
 import { normalizeFibMode } from './indicators/fib.js';
 import { averageLineId, normalizeAverageLines } from './indicators/moving-average.js';
@@ -113,7 +116,7 @@ document.querySelectorAll('[data-tf]').forEach((b) => {
     renderAiPanel();
     loadMain();
     loadMtf();
-    if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
+    refreshPatternFeeds();
   });
 });
 document.querySelectorAll('[data-n]').forEach((b) => {
@@ -123,7 +126,7 @@ document.querySelectorAll('[data-n]').forEach((b) => {
     resetZoom();
     loadMain();
     loadMtf();
-    if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
+    refreshPatternFeeds();
   });
 });
 document.querySelectorAll('[data-ind]').forEach((b) => {
@@ -138,13 +141,7 @@ document.querySelectorAll('[data-ind]').forEach((b) => {
     if (key === 'fast' && state.ind.fast && !state.fastReplay && state.fast.length < FAST_LIMIT) {
       loadFast();
     }
-    if (key === 'usidx') {
-      if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
-      else {
-        clearUsidx();
-        render();
-      }
-    }
+    if (key === 'usidx') refreshPatternFeeds();
   });
 });
 function selectAverageEditor(key, value) {
@@ -460,15 +457,18 @@ $('btnPause').addEventListener('click', () => {
   $('btnPause').setAttribute('aria-pressed', String(state.paused));
   $('btnPause').textContent = state.paused ? '继续' : '暂停';
   if (state.paused) {
+    expireBook();
     stopPing();
   } else {
     // 暂停期间不处理推送，跨过收盘的周期要补拉
     markStaleBars(Date.now());
+    markStaleUsidx(Date.now());
     state.wsMsgAt = Date.now();
     loadMain();
     loadMtf();
     if (!state.wsOk) connectWs();
     else startPing();
+    refreshPatternFeeds();
   }
   renderQuote();
 });
@@ -670,7 +670,14 @@ bindFacDrag();
 bindSessRail();
 bindFastFloat();
 bindPatternFloat();
+bindResearch();
+bindPatternNewsAi(currentPatternNews);
+bindPatternNews(() => renderPatternPanel(barsForChart(), state.ticker));
 bindAiPanel();
+
+function refreshPatternFeeds() {
+  syncPatternFeeds().then((ok) => { if (ok) render(); });
+}
 
 function refreshAfterLayout() {
   state.chartScale = null;
@@ -680,7 +687,7 @@ function refreshAfterLayout() {
   renderFastPanel();
   renderPatternPanel(klines, state.ticker);
   if (fastNeeded() && !state.fastReplay && state.fast.length < 40) loadFast();
-  if (state.ind.usidx && !state.usidxBars.length) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
+  refreshPatternFeeds();
 }
 
 bindLayoutPreset(refreshAfterLayout);
@@ -750,7 +757,7 @@ window.__goldTest = {
         lo = Math.min(lo, k.l);
       });
       state.ticker = Object.assign({}, state.ticker || {}, {
-        last: last.c, bid: last.c, ask: last.c, high: hi, low: lo,
+        last: last.c, bid: last.c, ask: last.c, high: hi, low: lo, bookAt: 0, bookReceivedAt: 0,
       });
     }
     state._trapKey = '';
@@ -873,7 +880,7 @@ syncMarketChrome();
 loadMain();
 loadMtf();
 if (fastNeeded()) loadFast();
-if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
+refreshPatternFeeds();
 connectWs();
 // 推送在线时，下面的检查大多不发请求：K 线首次拉取后由推送续上，报价字段由 K 线推导。
 // 推送断开时才恢复轮询，且只请求 K 线
@@ -896,7 +903,7 @@ setInterval(() => {
   renderQuote();
 }, 15000);
 setInterval(() => {
-  if (!state.paused && usidxDue(Date.now())) loadUsidx().then((ok) => { if (ok && state.ind.usidx) render(); });
+  if (!state.paused && usidxDue(Date.now())) refreshPatternFeeds();
 }, 10000);
 setInterval(() => {
   $('clock').textContent = fmtClock();

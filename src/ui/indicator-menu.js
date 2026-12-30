@@ -9,7 +9,7 @@ import { AVERAGE_KINDS, AVERAGE_TFS, averageLineId, normalizeAverageLines } from
 import { formatManualSr, getManualSr, parseManualSr } from '../indicators/sr.js';
 import { $, state } from '../state.js';
 import { applyFastPos } from './fast-float.js';
-import { applyPatternPos, renderPatternPanel } from './pattern-float.js';
+import { applyPatternPos, refreshPatternFeeds, renderPatternPanel } from './pattern-float.js';
 import { drawChart, wrap } from '../view/chart.js';
 import { renderBollStatus, renderBoxStatus, renderDiv3State, renderHeavy, renderPatSrState, renderPocStatus, renderStState, renderStackBar } from '../view/panels.js';
 import { renderFastPanel } from '../view/trade-overlay.js';
@@ -478,6 +478,7 @@ export function indMenuItems() {
 export function refreshAfterInd(key) {
   saveInd();
   syncIndButtons();
+  if (key === 'pattern' && state.patternMode === 'enhanced') refreshPatternFeeds();
   state.chartScale = null;
   state._bmKey = '';
   state._hsKey = '';

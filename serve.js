@@ -7,6 +7,8 @@
  * 2. 把 /api/v4/tradfi/*、/api/v4/futures/* 转发到 GATE_API_HOST（默认 api.gateio.ws）
  * 3. 把 /ws/tradfi 转到 fx-ws.gateio.ws/v4/ws/tradfi
  * 4. 把 /ws/futures 转到 fx-ws.gateio.ws/v4/ws/usdt（USDT 永续）
+ * 5. 按需读取 /api/pattern-news 的固定公开订阅源
+ * 6. 用户手动启用本机转发后，接收本机同源页面对 /api/pattern-news/interpret 的新闻解读请求
  */
 
 const http = require('http');
@@ -465,8 +467,40 @@ function proxyWs(req, socket, head, wsPath) {
 }
 
 const server = http.createServer((req, res) => {
+  if (req.url.split('?')[0] === '/api/pattern-news/interpret') {
+    require('./news-interpret.cjs').interpret(req, res, send);
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     send(res, 405, 'Method Not Allowed', 'text/plain; charset=utf-8');
+    return;
+  }
+
+  if (req.url.split('?')[0] === '/api/research-rates') {
+    const type = 'application/json; charset=utf-8';
+    if (req.url.includes('?')) {
+      send(res, 400, JSON.stringify({ message: '日度利率接口不接收查询参数' }), type);
+      return;
+    }
+    const { researchRates } = require('./research-rates.cjs');
+    researchRates().then(
+      (data) => send(res, 200, JSON.stringify(data), type),
+      () => send(res, 503, JSON.stringify({ message: '日度利率服务暂时不可用' }), type)
+    );
+    return;
+  }
+
+  if (req.url.split('?')[0] === '/api/pattern-news') {
+    const type = 'application/json; charset=utf-8';
+    if (req.url.includes('?')) {
+      send(res, 400, JSON.stringify({ message: '新闻接口不接收查询参数' }), type);
+      return;
+    }
+    const { patternNews } = require('./news-feeds.cjs');
+    patternNews().then(
+      (data) => send(res, 200, JSON.stringify(data), type),
+      () => send(res, 503, JSON.stringify({ message: '新闻服务暂时不可用' }), type)
+    );
     return;
   }
 

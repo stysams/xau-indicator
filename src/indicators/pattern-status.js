@@ -3,6 +3,7 @@ import { patternValidationFor } from './pattern-validation.js';
 // 只有离线回测判为「通过」的 品种 × 周期 × 档位 才按开单信号显示；
 // 未通过、样本不足、没有回测记录的组合一律标「仅观察」。
 export function patternObserveOnly(mktId, tf, mode) {
+  if (mode === 'enhanced') return true;
   const v = patternValidationFor(mktId, tf, mode);
   return !v || v.verdict !== 'pass';
 }

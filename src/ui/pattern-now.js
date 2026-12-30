@@ -88,6 +88,9 @@ export function renderNowSignal() {
   if ($('patLogDlg').open && logKey !== logViewKey()) renderLogDialog();
   // 换了品种、周期、档位或 ATR 倍数后，上一次的结果不再代表当前图，只留在记录里
   const mode = normalizePatternMode(state.patternMode);
+  // 手动投票不经过增强档的实时过滤，不能作为该档的信号保存。
+  $('btnPatternNow').hidden = mode === 'enhanced';
+  if (mode === 'enhanced') view.msg = '';
   const atr = mode === 'classic' ? panelAtrMult(state.tf) : null;
   if (view.rec && (view.mkt !== state.mkt || view.rec.tf !== state.tf || view.rec.mode !== mode || view.rec.atr !== atr)) view.rec = null;
   // 拦下点击的原因解除后（恢复行情、开盘、K 线到齐）提示随之消失
@@ -144,6 +147,7 @@ function renderLogDialog() {
 }
 
 function takeNowSignal() {
+  if (state.patternMode === 'enhanced') return;
   const klines = barsForChart();
   view.rec = null;
   view.msg = blockedReason(klines);

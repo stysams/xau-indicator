@@ -43,12 +43,14 @@ export function judge(klines, ticker, mtf) {
     const vw = vwapVote(voteSrc.length ? voteSrc : klines);
     factors.push({ id: 'vwap', name: '日内均价', vote: voteSrc.length ? vw.vote : 0, why: voteSrc.length ? vw.why : '正在走的 K 只观察，收盘才确认。' });
   }
+  // 增强档可在副图关闭时独立订阅美元指数，不改变原有判断栏的投票。
+  const usidx = state.ind.usidx ? state.usidxBars : [];
   if (factorOn('dxy')) {
-    const dx = dxyVote(voteSrc.length ? voteSrc : klines, state.usidxBars);
+    const dx = dxyVote(voteSrc.length ? voteSrc : klines, usidx);
     factors.push({ id: 'dxy', name: 'DXY对照', vote: voteSrc.length ? dx.vote : 0, why: voteSrc.length ? dx.why : '正在走的 K 只观察，收盘才确认。' });
   }
   if (factorOn('xauUsidx')) {
-    const xr = xauUsidxVote(voteSrc.length ? voteSrc : klines, state.usidxBars);
+    const xr = xauUsidxVote(voteSrc.length ? voteSrc : klines, usidx);
     factors.push({ id: 'xauUsidx', name: 'XAU-USIDX相关', vote: voteSrc.length ? xr.vote : 0, why: voteSrc.length ? xr.why : '正在走的 K 只观察，收盘才确认。' });
   }
 

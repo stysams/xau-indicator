@@ -1,5 +1,5 @@
 import { pbClosedEnd } from '../core/bars.js';
-import { px } from '../core/format.js';
+import { fmtHms, fmtMd, px } from '../core/format.js';
 import {
   ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getPatternPlan, normalizeAtrMult, normalizePanelMode, panelAtrMult,
 } from '../indicators/pattern.js';
@@ -10,7 +10,11 @@ import { getTfSignal, isNewSignal, signalDepth, signalTfs, tfSignalView } from '
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain } from '../net/loader.js';
+import { currentPatternNews, syncPatternNews } from '../net/pattern-news.js';
+import { syncPatternNewsAi } from './pattern-news-ai.js';
+import { bindPatternPages, inspecting, inspectPattern, syncPatternPages } from './pattern-pages.js';
 import { barsForChart } from '../net/rest.js';
+import { syncPatternFeeds } from '../net/usidx.js';
 import { $, mkt, state } from '../state.js';
 
 const VERDICT_LABEL = { pass: '通过', fail: '未通过', insufficient: '样本不足' };
@@ -30,17 +34,22 @@ function costText() {
 }
 
 // 「表现」第一行：近端已平仓订单的胜率与每笔净盈亏
-function renderStats(st) {
+function renderStats(st, enhanced) {
   const el = $('patRecent');
   if (!el) return;
+  const scope = enhanced ? '实时观察' : '近端';
   if (!st || !(st.total > 0) || st.avgR == null) {
-    el.textContent = '近端 暂无已平';
+    el.textContent = enhanced ? '实时观察 暂无已结束信号' : '近端 暂无已平';
     el.className = 'pat-stat is-muted';
-    el.title = '';
+    el.title = enhanced ? '只统计已记录实时快照的信号，缺少快照的历史不会补记。' : '';
     return;
   }
-  el.textContent = '近端 ' + Math.round(st.winRate * 100) + '%（' + st.wins + '/' + st.total + '）· ' + fmtR(st.avgR) + (st.enough ? '' : ' · 样本少');
+  el.textContent = scope + ' ' + Math.round(st.winRate * 100) + '%（' + st.wins + '/' + st.total + '）· ' + fmtR(st.avgR) + (st.enough ? '' : ' · 样本少');
   el.className = 'pat-stat ' + (!st.enough ? 'is-muted' : (st.ciLo > 0 ? 'is-up' : (st.ciHi < 0 ? 'is-dn' : 'is-warn')));
+  if (enhanced) {
+    el.title = '仅统计图上有实时快照且已结束的观察信号，显示扣除估算成本后的盈利比例和每笔平均净收益。缺少快照的历史不会补记。';
+    return;
+  }
   el.title = '图上已加载 K 线内已平仓的订单：扣成本后净盈利的笔数占比，和每笔平均净盈亏' +
     (st.rSe != null ? '（95% 区间 ±' + (1.96 * st.rSe).toFixed(2) + '）' : '') + '。R = 初始止损距离；TP1 平半仓，余仓随保本、TP2 或反手离场；' +
     '已扣成本（' + costText() + '）。少于 ' + PATTERN_STATS_MIN_N + ' 笔时区间太宽，不能据此比较档位或参数。';
@@ -55,7 +64,7 @@ function renderShape(klines, pack) {
   const el = $('patShape');
   const btn = $('btnPatternShape');
   if (!row || !el) return;
-  const open = !!state.patternShapeOpen;
+  const open = inspecting('shape');
   row.hidden = !open;
   if (btn) btn.setAttribute('aria-expanded', String(open));
   if (!open) return;
@@ -167,7 +176,7 @@ function renderCostLimit(pack) {
   const el = $('patCost');
   const btn = $('btnPatternCost');
   if (!row || !el) return;
-  const v = costLimitView(pack.cost);
+  const v = pack.mode === 'enhanced' ? null : costLimitView(pack.cost);
   row.hidden = !v;
   if (!v) return;
   el.className = 'pat-cost ' + (v.warn ? 'is-warn' : '');
@@ -181,7 +190,7 @@ function renderLossPause(pack) {
   const el = $('patPause');
   const btn = $('btnPatternPause');
   if (!row || !el) return;
-  const v = lossPauseView(pack.lossPause);
+  const v = pack.mode === 'enhanced' ? null : lossPauseView(pack.lossPause);
   row.hidden = !v;
   if (!v) return;
   el.className = 'pat-cost ' + (v.warn ? 'is-warn' : '');
@@ -237,6 +246,15 @@ function renderVerdict(mode, pack) {
     el.className = 'pat-stat ' + cls;
     el.title = title;
   };
+  if (mode === 'enhanced') {
+    if (state.mkt !== 'xau' || state.tf !== '1m') {
+      show('不适用', 'is-muted', '多周期增强档仅支持黄金一分钟图。');
+      return;
+    }
+    show('未计入实时过滤条件', 'is-muted',
+      '离线回测使用固定成本，不包含实时点差、美元指数和新闻。');
+    return;
+  }
   if (pack.overCost > 0) {
     show('不适用 · 含 ' + pack.overCost + ' 笔成本超限', 'is-muted',
       '离线回测按有成本限制的规则计算。放开限制后图上多出成本超限的单，回测结论不适用，全部按仅观察显示。');
@@ -266,13 +284,15 @@ function renderVerdict(mode, pack) {
 function renderOrder(pack, observe) {
   const el = $('patOrder');
   if (!el) return;
+  $('patOrderTitle').textContent = pack.mode === 'enhanced' ? '观察信号' : '当前订单';
   const o = pack.active;
   const watch = o ? null : pack.watch;
   const ref = o || pack.forming || watch;
-  el.title = observe ? '该品种、周期、档位未通过离线回测检验，只作结构观察，不作开单信号。详见「表现」里的回测一行。' : '';
+  el.title = pack.mode === 'enhanced' ? '多周期增强档只记录通过实时过滤的观察信号。'
+    : observe ? '该品种、周期、档位未通过离线回测检验，只作结构观察，不作开单信号。展开总览底部的统计可查看回测说明。' : '';
   if (!ref) {
     el.className = 'pat-val is-muted';
-    el.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>观望中';
+    el.innerHTML = '<i class="pat-dot flat" aria-hidden="true"></i>' + (pack.mode === 'enhanced' ? '仅观察' : '观望中');
     return;
   }
   const up = ref.dir > 0;
@@ -289,26 +309,95 @@ function renderOrder(pack, observe) {
     (observe ? '仅观察 · ' : '') + lead + (observe ? (up ? '偏多' : '偏空') : (up ? '做多' : '做空')) + (name ? ' · ' + name : '') + pnl;
 }
 
-// 「点位」：入场、止损、TP1、TP2 两行放下；空仓时给参考位
+// 点位采用固定列序，等待信号时不沿用上一笔的价格。
 function renderPoints(pack, observe) {
   const el = $('patPoints');
   if (!el) return;
   const o = pack.active;
   const lv = o || pack.watch;
-  el.className = 'pat-val num pat-lines' + (lv ? '' : ' is-muted');
   el.title = (pack.session ? pack.session.name + '时段，' : '') + '止损与止盈为 ATR 的倍数：' + (pack.multText || '--');
-  if (!lv) {
-    el.innerHTML = '<span>暂无点位</span>';
-    return;
+  const point = (title, value, cls = '') => '<div><dt>' + title + '</dt><dd class="' +
+    (lv ? cls : 'no-price') + '">' + (lv ? px(value) : '—') + '</dd></div>';
+  const html = point(o && !observe ? '入场' : '参考价', lv?.entry) +
+    point(o?.breakeven ? '保本止损' : '止损', lv?.sl, 'is-dn') +
+    point(o?.hitTp1 ? 'TP1 已达' : 'TP1', lv?.tp1, 'is-up') + point('TP2', lv?.tp2, 'is-up');
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+function newsTime(ms) {
+  return Number.isFinite(ms) && ms > 0 ? fmtMd(ms / 1000) + ' ' + fmtHms(ms / 1000) : '未知';
+}
+
+function newsItem(item, index) {
+  const row = document.createElement('li');
+  const source = document.createElement('small');
+  source.textContent = '第 ' + (index + 1) + ' 条 · ' + (item.source || '来源未知') + ' · ' + (item.category || '未分类');
+  const title = document.createElement('a');
+  title.textContent = item.title || '标题缺失';
+  try {
+    const url = new URL(item.url);
+    if (url.protocol === 'https:' && !url.username && !url.password) {
+      title.href = url.href;
+      title.target = '_blank';
+      title.rel = 'noopener noreferrer';
+    }
+  } catch { /* 地址无效时仅展示标题 */ }
+  const times = document.createElement('small');
+  const seconds = Math.floor((item.receivedAt - item.publishedAt) / 1000);
+  const delay = seconds < 60 ? seconds + ' 秒' : seconds < 3600 ? Math.floor(seconds / 60) + ' 分钟' :
+    Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分钟';
+  times.textContent = '发布 ' + newsTime(item.publishedAt) + ' · 服务端首次获取 ' + newsTime(item.receivedAt) +
+    '（相隔 ' + delay + '）';
+  row.append(source, title, times);
+  return row;
+}
+
+let lastNewsItems = '';
+
+// 行情尚未就绪时也要显示解读按钮读取的标题，避免解读引用列表中不存在的编号。
+function renderContext({ regime, quality, news = currentPatternNews() }) {
+  $('patRegime').textContent = regime?.label || '等待数据';
+  $('patRegimeWhy').textContent = regime?.why || '等待足够的已收盘行情。';
+  $('patQuality').textContent = quality?.label || '等待形态';
+  $('patQualityWhy').textContent = quality?.why || '暂时没有可评分的形态。';
+  $('patNews').textContent = news?.label || '等待刷新';
+  $('patNews').classList.toggle('is-warn', news?.level !== 'normal');
+  $('patNewsWhy').textContent = news?.why || '尚未取得新闻数据。';
+  $('patNewsChecked').textContent = news?.checkedAt ? fmtHms(news.checkedAt / 1000) + ' 检查' : '尚未检查';
+  // 行情每秒重绘数次。没有新标题时保留原节点，方便点开新闻和键盘导航。
+  const items = (news?.items || []).slice(0, 3);
+  const key = JSON.stringify(items);
+  if (key !== lastNewsItems) {
+    $('patNewsList').replaceChildren(...items.map(newsItem));
+    syncPatternNewsAi();
+    lastNewsItems = key;
   }
-  el.innerHTML = '<span>' + (o && !observe ? '入场 ' : '参考 ') + px(lv.entry) + ' | 止损 <b class="is-dn">' + px(lv.sl) + '</b>' + (o && o.breakeven ? '（保本）' : '') + '</span>' +
-    '<span>TP1 <b class="is-up' + (o && o.hitTp1 ? ' is-hit' : '') + '">' + px(lv.tp1) + '</b> | TP2 <b class="is-up">' + px(lv.tp2) + '</b></span>';
 }
 
 // 「状态」：趋势与持仓进展；不开单的原因（波动不足、连损暂停）收起设置后也看得到
-function renderStatus(pack, observe, isXaudz) {
+function renderStatus(pack, observe, mode) {
   const el = $('patStatus');
   if (!el) return;
+  const filters = mode === 'enhanced' && pack.enhanced;
+  $('patFilters').hidden = !filters;
+  $('patCalendarRow').hidden = !filters || !filters.next;
+  if (mode === 'enhanced') {
+    if (filters) {
+      $('patTrend15').textContent = filters.trend;
+      $('patLiveCost').textContent = filters.cost;
+      $('patDxy').textContent = filters.dxy;
+      $('patCalendar').textContent = filters.calendar;
+      $('patCalendar').title = filters.next || '';
+      $('patCalendarNext').textContent = (filters.next || '').replace(' · 北京时间', '\n北京时间');
+      renderContext(filters);
+    } else renderContext({});
+    el.className = 'pat-val pat-lines' + (!pack.ok || filters?.blocked ? ' is-warn' : '');
+    el.title = pack.why || '';
+    const progress = pack.active && patternWording(pack.rfSignal, true);
+    el.textContent = [progress, filters?.reason || pack.why || '等待实时行情'].filter(Boolean).join(' · ');
+    return;
+  }
+  const isXaudz = mode === 'xaudz';
   // 预备与参考位在「当前订单」里已写明，这里不重复
   const rf = pack.active || (!pack.forming && !pack.watch) ? patternWording(pack.rfSignal || pack.label || '观望等待', observe) : '';
   const trend = isXaudz ? '' : (pack.trendLab || '震荡整理');
@@ -323,19 +412,18 @@ function renderStatus(pack, observe, isXaudz) {
     (trend && rf ? ' · ' : '') + rf + '</span>' + notes.map((x) => '<span class="is-warn">' + x + '</span>').join('');
 }
 
-// 「设置」：不常改的几项收在一起；有改动时按钮上带点，悬停说明改了什么
+// 「设置」：有改动时标签上带点，悬停说明改了什么
 function renderSettings(pack, mode) {
   const box = $('patSetBox');
   const btn = $('btnPatternSet');
   if (!box || !btn) return;
-  box.hidden = !state.patternSetOpen;
-  btn.setAttribute('aria-expanded', String(!!state.patternSetOpen));
   const changed = [];
   if (mode === 'classic' && panelAtrMult(state.tf) != null) changed.push('ATR ×' + panelAtrMult(state.tf));
-  if (pack.cost && state.patternCostFree) changed.push('已放开成本限制');
-  if (pack.lossPause && pack.lossPause.on) changed.push('已启用连损暂停');
+  if (mode !== 'enhanced' && pack.cost && state.patternCostFree) changed.push('已放开成本限制');
+  if (mode !== 'enhanced' && pack.lossPause && pack.lossPause.on) changed.push('已启用连损暂停');
   btn.classList.toggle('is-custom', changed.length > 0);
-  btn.title = 'ATR 档位、成本限制、连损暂停和提示音' + (changed.length ? '\n当前改动：' + changed.join('、') : '');
+  btn.title = mode === 'enhanced' ? '震荡区间和提示音'
+    : 'ATR 档位、成本限制、连损暂停和提示音' + (changed.length ? '\n当前改动：' + changed.join('、') : '');
   const beep = $('btnPatternBeep');
   if (beep) beep.setAttribute('aria-pressed', String(!!state.patternBeep));
   renderAtrSlider(mode);
@@ -348,113 +436,13 @@ import { refreshAfterInd, saveInd } from './indicator-menu.js';
 import { recordPatternSignals, settlePatternLog } from './pattern-log.js';
 import { bindNowSignal, renderNowSignal } from './pattern-now.js';
 
-export const PATTERN_POS_KEY = 'gold-minute-pattern-pos';
-
-export function loadPatternPos() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PATTERN_POS_KEY) || 'null');
-    if (raw && typeof raw.x === 'number' && typeof raw.y === 'number' && isFinite(raw.x) && isFinite(raw.y)) {
-      state.patternPos = { x: raw.x, y: raw.y };
-    }
-  } catch (e) { /* 用默认位置 */ }
-}
-
-export function savePatternPos() {
-  try {
-    if (!state.patternPos) localStorage.removeItem(PATTERN_POS_KEY);
-    else localStorage.setItem(PATTERN_POS_KEY, JSON.stringify(state.patternPos));
-  } catch (e) {}
-}
-
-export function clampPatternPos(x, y) {
-  const box = $('patternBox');
-  const pad = 8;
-  const w = (box && !box.hidden && box.offsetWidth) || 320;
-  const h = (box && !box.hidden && box.offsetHeight) || 290;
-  const maxX = Math.max(pad, window.innerWidth - w - pad);
-  const maxY = Math.max(pad, window.innerHeight - h - pad);
-  return {
-    x: Math.round(Math.min(maxX, Math.max(pad, x))),
-    y: Math.round(Math.min(maxY, Math.max(pad, y))),
-  };
-}
-
-export function defaultPatternPos() {
-  const box = $('patternBox');
-  const w = (box && !box.hidden && box.offsetWidth) || 320;
-  const h = (box && !box.hidden && box.offsetHeight) || 290;
-  const pad = 16;
-  const wrap = document.querySelector('.chart-wrap');
-  if (wrap) {
-    const r = wrap.getBoundingClientRect();
-    // 默认贴主图右下角（与示例图一致，同时避开左上角 fastBox）
-    const x = Math.round(r.right - w - 74);
-    const y = Math.round(r.bottom - h - 28);
-    return clampPatternPos(x, y);
-  }
-  return clampPatternPos(window.innerWidth - w - pad, window.innerHeight - h - pad);
-}
-
-// 上次摆放时的面板高度
-let placedH = 0;
-
-export function applyPatternPos(persist) {
-  const box = $('patternBox');
-  if (!box || box.hidden) return;
-  if (window.matchMedia('(max-width: 768px)').matches) {
-    box.style.removeProperty('left');
-    box.style.removeProperty('top');
-    box.style.removeProperty('right');
-    box.style.removeProperty('bottom');
-    box.classList.add('is-placed');
-    return;
-  }
-  // 展开或收起内容时底边不动，最下面的按钮不会从鼠标下跑开
-  const h = box.offsetHeight;
-  if (state.patternPos && placedH) state.patternPos = { x: state.patternPos.x, y: state.patternPos.y + placedH - h };
-  placedH = h;
-  const next = state.patternPos ? clampPatternPos(state.patternPos.x, state.patternPos.y) : defaultPatternPos();
-  if (state.patternPos) state.patternPos = next;
-  box.style.left = next.x + 'px';
-  box.style.top = next.y + 'px';
-  box.style.right = 'auto';
-  box.style.bottom = 'auto';
-  box.classList.add('is-placed');
-  if (persist) savePatternPos();
-}
-
-export function setPatternPos(x, y, persist) {
-  state.patternPos = clampPatternPos(x, y);
-  applyPatternPos(persist);
-}
-
-function endPatternDrag(e) {
-  if (!state.patternDrag) return;
-  if (e && state.patternDrag.id != null && e.pointerId != null && e.pointerId !== state.patternDrag.id) return;
-  const drag = state.patternDrag;
-  state.patternDrag = null;
-  const box = $('patternBox');
-  const handle = $('patternDrag');
-  try { if (handle && drag.id != null) handle.releasePointerCapture(drag.id); } catch (err) {}
-  if (box) box.classList.remove('is-dragging');
-  document.body.classList.remove('is-float-drag');
-  savePatternPos();
-}
-
-function syncPatternFoldUi() {
-  const box = $('patternBox');
-  const btn = $('btnPatternFold');
-  const folded = !!state.patternCollapsed;
-  if (box) box.classList.toggle('is-folded', folded);
-  if (btn) {
-    btn.setAttribute('aria-expanded', String(!folded));
-    btn.textContent = folded ? '展开' : '收起';
-  }
-}
+import { applyPatternPos, bindPatternLayout, syncPatternFoldUi } from './pattern-layout.js';
+export { PATTERN_POS_KEY, applyPatternPos, clampPatternPos, defaultPatternPos, loadPatternPos, savePatternPos, setPatternPos } from './pattern-layout.js';
 
 export function renderPatternPanel(klines, ticker) {
   const box = $('patternBox');
   if (!box) return;
+  syncPatternNews();
   settlePatternLog();
   if (!state.ind.pattern) {
     box.hidden = true;
@@ -469,6 +457,7 @@ export function renderPatternPanel(klines, ticker) {
   // 未通过回测检验的组合不显示成订单，只标方向
   const observe = !!pack.observeOnly;
   const curMode = normalizePanelMode(state.patternMode);
+  box.classList.toggle('is-enhanced', curMode === 'enhanced');
   document.querySelectorAll('button[data-pattern-mode]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.patternMode === curMode));
   });
@@ -477,20 +466,32 @@ export function renderPatternPanel(klines, ticker) {
 
   renderOrder(pack, observe);
   renderPoints(pack, observe);
-  renderStatus(pack, observe, curMode === 'xaudz');
+  renderStatus(pack, observe, curMode);
   renderRange(klines || state.klines || [], pack);
-  renderStats(pack.stats);
+  renderStats(pack.stats, curMode === 'enhanced');
   renderVerdict(curMode, pack);
   renderTfSignals(ticker !== undefined ? ticker : state.ticker);
   renderNowSignal();
   renderLevels(klines || state.klines || []);
   renderShape(klines || state.klines || [], pack);
   renderSettings(pack, curMode);
+  syncPatternPages(curMode, pack, klines || state.klines || []);
 
   if (!state.patternDrag) applyPatternPos(false);
 }
 
 let recalcTimer = 0;
+
+// 打开、关闭面板和切换档位共用同一套订阅逻辑。异步数据返回时可能已经退出增强档。
+export function refreshPatternFeeds() {
+  syncPatternFeeds().then((changed) => {
+    if (!changed || !state.ind.pattern || state.patternMode !== 'enhanced' || state.paused) return;
+    state._patternKey = '';
+    const klines = barsForChart();
+    drawChart(klines, state.ticker, state.hover);
+    renderPatternPanel(klines, state.ticker);
+  });
+}
 
 export function recalcPatternPlan(opts) {
   opts = opts || {};
@@ -535,10 +536,7 @@ export function recalcPatternPlan(opts) {
 }
 
 export function bindPatternFloat() {
-  const box = $('patternBox');
-  const handle = $('patternDrag');
   const recalcBtn = $('btnPatternRecalc');
-  const foldBtn = $('btnPatternFold');
   const closeBtn = $('btnPatternClose');
 
   if (recalcBtn) {
@@ -547,22 +545,28 @@ export function bindPatternFloat() {
     });
   }
 
+  bindPatternPages();
   const shapeBtn = $('btnPatternShape');
   if (shapeBtn) {
     shapeBtn.addEventListener('click', () => {
-      state.patternShapeOpen = !state.patternShapeOpen;
+      inspectPattern(inspecting('shape') ? null : 'shape');
       renderPatternPanel(barsForChart(), state.ticker);
     });
   }
 
-  bindNowSignal(() => applyPatternPos(false));
+  bindNowSignal(() => {
+    inspectPattern($('patNowRow').hidden ? null : 'now');
+    applyPatternPos(false);
+  });
 
   document.querySelectorAll('button[data-pattern-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = normalizePanelMode(btn.dataset.patternMode);
       if (state.patternMode === next) return;
+      const syncFeeds = state.patternMode === 'enhanced' || next === 'enhanced';
       state.patternMode = next;
       saveInd();
+      if (syncFeeds) refreshPatternFeeds();
       recalcPatternPlan({ fetch: false });
     });
   });
@@ -583,6 +587,7 @@ export function bindPatternFloat() {
   if (levelsBtn) {
     levelsBtn.addEventListener('click', () => {
       state.patternLevelsOn = !state.patternLevelsOn;
+      inspectPattern(state.patternLevelsOn ? 'levels' : null);
       saveInd();
       state.chartScale = null;
       const klines = barsForChart();
@@ -612,14 +617,6 @@ export function bindPatternFloat() {
     });
   }
 
-  const setBtn = $('btnPatternSet');
-  if (setBtn) {
-    setBtn.addEventListener('click', () => {
-      state.patternSetOpen = !state.patternSetOpen;
-      renderPatternPanel(barsForChart(), state.ticker);
-    });
-  }
-
   const beepBtn = $('btnPatternBeep');
   if (beepBtn) {
     beepBtn.addEventListener('click', () => {
@@ -639,16 +636,6 @@ export function bindPatternFloat() {
     });
   }
 
-  if (foldBtn) {
-    foldBtn.addEventListener('click', () => {
-      state.patternCollapsed = !state.patternCollapsed;
-      syncPatternFoldUi();
-      // 收起整个面板时改为标题栏不动
-      placedH = 0;
-      if (!state.patternDrag) applyPatternPos(false);
-    });
-  }
-
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
       if (!state.ind.pattern) return;
@@ -657,36 +644,5 @@ export function bindPatternFloat() {
     });
   }
 
-  if (handle && box) {
-    handle.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      if (window.matchMedia('(max-width: 768px)').matches) return;
-      if (e.target && e.target.closest && e.target.closest('button')) return;
-      e.preventDefault();
-      const r = box.getBoundingClientRect();
-      state.patternDrag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
-      box.classList.add('is-dragging');
-      document.body.classList.add('is-float-drag');
-      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-    handle.addEventListener('pointermove', (e) => {
-      if (!state.patternDrag || e.pointerId !== state.patternDrag.id) return;
-      setPatternPos(e.clientX - state.patternDrag.dx, e.clientY - state.patternDrag.dy, false);
-    });
-    handle.addEventListener('pointerup', endPatternDrag);
-    handle.addEventListener('pointercancel', endPatternDrag);
-    handle.addEventListener('dblclick', (e) => {
-      if (window.matchMedia('(max-width: 768px)').matches) return;
-      if (e.target && e.target.closest && e.target.closest('button')) return;
-      e.preventDefault();
-      state.patternPos = null;
-      applyPatternPos(true);
-    });
-  }
-
-  window.addEventListener('resize', () => {
-    if (state.patternDrag) return;
-    applyPatternPos(false);
-  });
-  applyPatternPos(false);
+  bindPatternLayout();
 }

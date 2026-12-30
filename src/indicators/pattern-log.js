@@ -32,6 +32,7 @@ export function makeLogRecord(order, pack, tf) {
     t: order.t,
     tf: tf,
     mode: pack.mode,
+    snapshot: order.snapshot,
     atr: pack.atrMult,
     observe: !!pack.observeOnly,
     dir: order.dir,
@@ -96,6 +97,21 @@ export function logPoints(r) {
   return r.dir * (Number(px(r.result === 'tp1' ? r.tp1 : r.sl)) - Number(px(r.entry)));
 }
 
+// 快照仅保存本地判断摘要，不保存外部文章或人工智能返回内容。
+function normalizeSnapshot(s) {
+  if (!s || !['bid', 'ask', 'costPx', 'bookAt', 'bookReceivedAt', 'confirmedAt'].every((k) => Number.isFinite(s[k])) ||
+      !(s.bid > 0 && s.ask >= s.bid && s.costPx > 0) ||
+      ![-1, 0, 1].includes(s.dxyVote) || ![-1, 1].includes(s.trend)) return null;
+  const { bid, ask, costPx, bookAt, bookReceivedAt, confirmedAt, dxyVote, trend } = s;
+  const snapshot = { bid, ask, costPx, bookAt, bookReceivedAt, confirmedAt, dxyVote, trend };
+  for (const key of ['regimeId', 'regime', 'quality', 'news']) {
+    if (typeof s[key] === 'string') snapshot[key] = s[key].replace(/[<>&"']/g, '').slice(0, 48);
+  }
+  if (Number.isFinite(s.newsCheckedAt)) snapshot.newsCheckedAt = s.newsCheckedAt;
+  if (typeof s.newsPause === 'boolean') snapshot.newsPause = s.newsPause;
+  return snapshot;
+}
+
 // 本机存的记录可能缺字段或被改过，不合格的丢弃
 export function normalizeLogRecord(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -108,7 +124,8 @@ export function normalizeLogRecord(raw) {
     tf: raw.tf,
     mode: raw.mode,
     atr: normalizeAtrMult(raw.atr),
-    observe: !!raw.observe,
+    observe: raw.mode === 'enhanced' || !!raw.observe,
+    ...(raw.mode === 'enhanced' ? { snapshot: normalizeSnapshot(raw.snapshot) } : {}),
     dir: raw.dir,
     // 会拼进表格 HTML，去掉标记字符
     name: String(raw.name || '').replace(/[<>&"']/g, '').slice(0, 24),

@@ -500,7 +500,7 @@ export function extractAiText(data) {
   return '';
 }
 
-function extractJsonCandidates(rawText) {
+export function extractJsonCandidates(rawText) {
   const stripped = String(rawText || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')

@@ -1,6 +1,16 @@
 import { bucket10 } from './format.js';
 import { state } from '../state.js';
 
+// 切换周期后新 K 线到达前，图上还是旧周期的数据。日线遇夏令时可能相差一小时。
+export function barsMatchTf(klines, tf) {
+  const n = (klines || []).length;
+  if (n < 2) return false;
+  let gap = Infinity;
+  for (let i = Math.max(1, n - 24); i < n; i++) gap = Math.min(gap, klines[i].t - klines[i - 1].t);
+  const span = tfSpanMs(tf) / 1000;
+  return Math.abs(gap - span) <= span * 0.1;
+}
+
 export function pbClosedEnd(klines) {
   if (!klines || !klines.length) return -1;
   const last = klines[klines.length - 1];

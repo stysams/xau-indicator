@@ -68,6 +68,9 @@ async function sendAiHttp(reqPack, signal) {
   };
 }
 
+export { newsAiInputs, validNewsAiConfig } from '../core/news-ai.js';
+export { requestAiNewsAnalysis } from './news-ai.js';
+
 export async function requestAiMarketAnalysis(config, marketContext, opts) {
   const signal = opts && opts.signal;
   const prompts = buildAiPrompts(Object.assign({}, marketContext, {

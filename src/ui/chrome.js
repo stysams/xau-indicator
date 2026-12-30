@@ -1,7 +1,7 @@
 import { formatManualSr, parseManualSr } from '../indicators/sr.js';
 import { loadMain, loadMtf } from '../net/loader.js';
 import { barsForChart, liveEndFor } from '../net/rest.js';
-import { clearUsidx, loadUsidx } from '../net/usidx.js';
+import { clearUsidx, syncPatternFeeds } from '../net/usidx.js';
 import { connectWs, disconnectWs } from '../net/ws.js';
 import { $, MARKETS, MIN_BARS, MKT_KEY, PAD, W, mkt, state } from '../state.js';
 import { fastNeeded, loadFast } from '../trade/fast.js';
@@ -99,7 +99,7 @@ export function switchMarket(id) {
   loadMain();
   loadMtf();
   if (fastNeeded()) loadFast();
-  if (state.ind.usidx) loadUsidx().then((ok) => { if (ok && state.ind.usidx) drawChart(barsForChart(), state.ticker, state.hover); });
+  syncPatternFeeds().then((ok) => { if (ok) drawChart(barsForChart(), state.ticker, state.hover); });
   if (!state.paused) connectWs();
 }
 

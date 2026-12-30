@@ -1,20 +1,23 @@
-import { pbClosedEnd } from '../core/bars.js';
+import { barsMatchTf, pbClosedEnd } from '../core/bars.js';
 import { px } from '../core/format.js';
 import { bollCore, ema } from '../core/math.js';
 import { tzParts } from '../core/session.js';
 import { mkt, state } from '../state.js';
 import { dailyTrendDirs, detectH1Breakout } from './pattern-h1.js';
 import { patternObserveOnly } from './pattern-status.js';
+import { createObservations, enhancedHistoryAllows, liveEnhancedContext, trend15Series } from './pattern-enhanced.js';
+import { classifyRegime, regimeAligned } from './pattern-regime.js';
+import { newsView } from './pattern-news.js';
 import { findXaudzSetups, XAUDZ_MIN_BARS } from './xaudz.js';
 
-export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz'];
+export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz', 'enhanced'];
 
 export function normalizePatternMode(v) {
   return PATTERN_MODES.indexOf(v) >= 0 ? v : 'classic';
 }
 
-// 面板提供经典、稳健与 xaudz。safe（防追顶）的计算保留给离线回测；旧设置里存的这一档在页面上按经典处理
-export const PANEL_MODES = ['classic', 'strict', 'xaudz'];
+// safe（防追顶）的计算保留给离线回测，旧设置里存的这一档在页面上按经典处理。
+export const PANEL_MODES = ['classic', 'strict', 'xaudz', 'enhanced'];
 
 export function normalizePanelMode(v) {
   return PANEL_MODES.indexOf(v) >= 0 ? v : 'classic';
@@ -110,7 +113,7 @@ export function summarizeTrades(history, market) {
     if (tr.hitTp1) tp1Hits++;
     if (tr.status === 'tp2') tp2Hits++;
     else if (tr.status === 'be') beHits++;
-    const r = tradeR(tr, tradeCostPx(tr.entry, market));
+    const r = tradeR(tr, tr.snapshot?.costPx ?? tradeCostPx(tr.entry, market));
     if (r != null) rs.push(r);
   }
   const n = rs.length;
@@ -936,7 +939,7 @@ function buildOrder(klines, i, dir, pattern, atrVal, sess, is3m) {
   };
 }
 
-function xaudzClosedEnd(klines, now) {
+function minuteClosedEnd(klines, now) {
   const end = (klines?.length || 0) - 1;
   if (end < 0 || (klines[end].t + 60) * 1000 <= now) return end;
   return end - 1;
@@ -952,7 +955,7 @@ function computeXaudzPlan(klines, ticker, now) {
     return pack;
   }
 
-  const end = xaudzClosedEnd(klines, now);
+  const end = minuteClosedEnd(klines, now);
   if (end + 1 < XAUDZ_MIN_BARS) {
     pack.label = '样本不足';
     pack.rfSignal = '需要至少 ' + XAUDZ_MIN_BARS + ' 根已收盘 K 线';
@@ -1037,6 +1040,14 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
   if (mode === 'xaudz') return computeXaudzPlan(klines, ticker, now);
+  const enhanced = mode === 'enhanced';
+  if (enhanced && (state.mkt !== 'xau' || state.tf !== '1m')) {
+    const why = '多周期增强仅支持黄金 1 分钟';
+    return { ...emptyPlan(now, mode, why), label: why, rfSignal: why, observeOnly: true };
+  }
+  if (enhanced && !barsMatchTf(klines, '1m')) {
+    return { ...emptyPlan(now, mode, '等待黄金一分钟行情'), observeOnly: true };
+  }
   const atrMult = mode === 'classic' ? normalizeAtrMult(opts && opts.atrMult) : null;
   if (!klines || klines.length < 24) return emptyPlan(now, mode, '', atrMult);
 
@@ -1049,7 +1060,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const e100 = ema(closes, 100);
   const boll = bollCore(closes, 20);
   const rf = computeRangeFilter(closes, RF_PERIOD, RF_MULT);
-  const end = Math.max(14, pbClosedEnd(klines));
+  const end = enhanced ? minuteClosedEnd(klines, now) : Math.max(14, pbClosedEnd(klines));
   const hasForming = end < n - 1;
   const floor = (mkt && mkt().atrFloor) || 0.4;
   const isStrict = mode === 'strict';
@@ -1060,7 +1071,13 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const h1Cfg = patternH1Cfg(tf);
   const h1Daily = h1Cfg ? dailyTrendDirs(klines, opts && opts.daily) : null;
   const erMin = MODE_ER_MIN[mode] || 0.15;
-  const use1mClassicSr = tf === '1m' && mode === 'classic';
+  const use1mClassicSr = tf === '1m' && (mode === 'classic' || enhanced);
+  const live = enhanced && opts?.live;
+  const directions = enhanced ? trend15Series(klines, live ? live.quarter : undefined) : null;
+  const baseCost = enhanced ? tradeCostPx(klines[end].c, mkt()) : 0;
+  const context = live && liveEnhancedContext(klines, end, now, ticker, live, directions[end],
+    baseCost, Math.max(atrArr[end] || 0, floor) * shortCfgFor(tf, mkt()).slMult,
+    classifyRegime(klines, end, atrArr));
   const macroSr = use1mClassicSr ? buildMacroSr1m(klines) : null;
   const srPivs = [];
   let srPivHead = 0;
@@ -1068,13 +1085,13 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   let active = null;
   let lastClosed = null;
   let coolUntil = -1;
-  const costFree = !!(opts && opts.costFree);
-  const lossPause = use1mClassicSr && !!(opts && opts.lossPause);
+  const costFree = !enhanced && !!(opts && opts.costFree);
+  const lossPause = !enhanced && use1mClassicSr && !!(opts && opts.lossPause);
   let overCost = 0;
   const marks = [];
   const history = [];
 
-  for (let i = 15; i <= end; i++) {
+  for (let i = live ? 0 : 15; i <= end; i++) {
     if (macroSr) {
       if (macroSr.pHi[i]) srPivs.push({ idx: i - 6, p: macroSr.pHi[i], k: 1 });
       if (macroSr.pLo[i]) srPivs.push({ idx: i - 6, p: macroSr.pLo[i], k: -1 });
@@ -1097,7 +1114,8 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     }
 
     // 统一风控：未触达 TP1 前严禁反向信号提前割肉平仓；仅触达 TP1 锁利后遇反向合格信号才锁利反手
-    if (i < 20) continue;
+    const recorded = live && live.observations.orders.get(k.t);
+    if (!recorded && (i < 20 || (live && i !== end))) continue;
     if (active && !active.hitTp1) continue;
     if (!active && i <= coolUntil) continue;
 
@@ -1136,7 +1154,9 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     // 2) 其余周期与档位：本周期 EMA20/50/100 同向排列 + ER(20) 过滤横盘锯齿
     // 3) 放宽止损降低点差占比与噪声洗损，未达 TP1 严禁提前割肉反手
     let patT = null;
-    if (use1mClassicSr) {
+    if (recorded) {
+      patT = recorded.pattern;
+    } else if (use1mClassicSr) {
       patT = detect1mClassicSr(klines, i, atrArr, closes, e20, e50, e100, boll, macroSr, srPivs, srPivHead, floor);
     } else {
       const er20 = efficiencyRatio(closes, i, 20);
@@ -1150,9 +1170,20 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     if (active && active.dir === patT.dir) continue;
     if (lossPause && lossPauseLeft(history, patT.dir, i) > 0) continue;
 
-    const sessT = withAtrMult(sessionProfileForTs(k.t * 1000, tf), atrMult);
-    const orderT = buildOrder(klines, i, patT.dir, patT, at, sessT, is3m && !shortCfgFor(tf, mkt()));
-    orderT.overCost = costTooHigh(orderT, mkt(), tf);
+    const sessT = recorded ? recorded.session : withAtrMult(sessionProfileForTs(k.t * 1000, tf), atrMult);
+    const orderT = recorded ? { ...recorded, i } : buildOrder(klines, i, patT.dir, patT, at, sessT, is3m && !shortCfgFor(tf, mkt()));
+    if (enhanced && !recorded) {
+      // 离线研究按相同的趋势与日历收集候选，留给各方案独立执行止损距离、成本和持仓约束。
+      if (!live && opts?.collectCandidate) {
+        if (enhancedHistoryAllows(orderT, directions[i], 0)) opts.collectCandidate(orderT);
+        continue;
+      }
+      if (live ? !context.accept(orderT) : !enhancedHistoryAllows(orderT, directions[i], baseCost)) continue;
+      // 只供离线对照。必须在入场前判定，事后删除成交会遗漏持仓路径的变化。
+      if (!live && opts?.requireRegime && !regimeAligned(classifyRegime(klines, i, atrArr).id, orderT.dir)) continue;
+      if (!live && opts?.acceptEntry && !opts.acceptEntry(orderT)) continue;
+    }
+    orderT.overCost = !enhanced && costTooHigh(orderT, mkt(), tf);
     if (orderT.overCost && !costFree) continue;
     if (orderT.overCost) overCost++;
     if (!active) {
@@ -1172,7 +1203,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     } else if (active.hitTp1 && active.dir !== patT.dir) {
       active.status = 'flip';
       active.exitI = i;
-      active.exitPx = k.c;
+      active.exitPx = orderT.entry;
       lastClosed = active;
       history.push(active);
       active = orderT;
@@ -1198,7 +1229,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
 
   // 未收盘 K 线只作预备提示，不提前确认开仓
   let forming = null;
-  if (hasForming) {
+  if (hasForming && !enhanced) {
     const fAt = Math.max(atrArr[n - 1] || atrArr[end] || 0, floor);
     const h1Pat = h1Cfg && h1Daily ? detectH1Pattern(klines, n - 1, atrArr, mode) : null;
     let fPat = null;
@@ -1245,7 +1276,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   // 空仓时给出参考建议（趋势回踩或压力/支撑反转观察）
   let watch = null;
   const h1Off = !!h1Cfg && (!h1Daily || !h1Aligned(trendDir, h1Daily[end], e20[end], e50[end]));
-  if (!active && livePx != null && trendDir !== 0 && trendDir !== pausedDir && !chopFiltered && !h1Off) {
+  if (!enhanced && !active && livePx != null && trendDir !== 0 && trendDir !== pausedDir && !chopFiltered && !h1Off) {
     let wDir = trendDir;
     let wKind = 'trend';
     const watchBlocked = useWall && (mode === 'safe'
@@ -1292,6 +1323,10 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
 
   // 窗口内已平仓订单统计：按 TP1 平半仓口径、扣往返成本后的净 R
   const stats = summarizeTrades(history);
+  if (context && active?.snapshot) context.showQuality(active);
+  if (context && active && !context.view.blocked) {
+    context.view.reason = '按确认时的点位跟踪，仅供观察';
+  }
   const totalClosed = stats.total;
   const wins = stats.wins;
 
@@ -1361,10 +1396,11 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     er: erNow,
     chopFiltered: chopFiltered,
     h1Ready: h1Cfg ? !!h1Daily : null,
-    cost: costLimitState(tf, mkt(), cEnd, atEnd, liveSess.slMult, costFree),
+    ...(enhanced ? { observeOnly: true, enhanced: context?.view || null } : {}),
+    cost: enhanced ? null : costLimitState(tf, mkt(), cEnd, atEnd, liveSess.slMult, costFree),
     overCost: overCost,
     atrMult: atrMult,
-    lossPause: use1mClassicSr ? { on: lossPause, dir: pausedDir, left: pauseLeft, ...LOSS_PAUSE } : null,
+    lossPause: use1mClassicSr && !enhanced ? { on: lossPause, dir: pausedDir, left: pauseLeft, ...LOSS_PAUSE } : null,
     marks: marks.slice(-12),
     history: history,
     stats: stats,
@@ -1386,11 +1422,30 @@ export function liveOrder(order, bar, live) {
   return o;
 }
 
+const observations = createObservations();
+
 export function getPatternPlan(klines, ticker) {
   const last = klines && klines[klines.length - 1];
-  const live = ticker && Number.isFinite(ticker.last) ? ticker.last : (last && last.c);
   const mode = normalizePatternMode(state.patternMode);
   const now = Date.now();
+  // 实时观察必须重新核对报价时效与多周期同步状态。不能复用只按主图价格生成的缓存。
+  if (mode === 'enhanced') {
+    const live = {
+      observations,
+      news: newsView(state.patternNews, now, state.patternNewsPause),
+      newsPause: state.patternNewsPause,
+      ready: !!(state.ind.pattern && !state.paused && state.wsOk && state.barMeta['1m']?.synced),
+      quarter: state.barMeta['15m']?.synced ? state.mtf['15m'] || [] : [],
+      usidx: state.usidxMeta?.tf === '1m' && state.usidxMeta.synced ? state.usidxBars || [] : [],
+    };
+    const pack = computePatternPlan(klines, ticker, now, mode, { live });
+    if (pack.ok && live.ready) {
+      pack.comparison = { end: Math.min(klines.length - 2, minuteClosedEnd(klines, now)), sample: observations.sample };
+    }
+    pack.observeOnly = true;
+    return pack;
+  }
+  const live = ticker && Number.isFinite(ticker.last) ? ticker.last : (last && last.c);
   const daily = patternH1Cfg(state.tf) ? ((state.mtf && state.mtf['1d']) || []) : null;
   const dLast = daily && daily[daily.length - 1];
   const atrMult = mode === 'classic' ? panelAtrMult(state.tf) : null;
@@ -1405,7 +1460,7 @@ export function getPatternPlan(klines, ticker) {
     live,
     state.tf,
     state.mkt,
-    mode === 'xaudz' ? xaudzClosedEnd(klines, now) : '',
+    mode === 'xaudz' ? minuteClosedEnd(klines, now) : '',
     dLast ? daily.length + '@' + dLast.t : '',
     state.patternCostFree ? 'free' : '',
     atrMult,

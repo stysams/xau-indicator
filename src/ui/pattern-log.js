@@ -77,8 +77,12 @@ export function recordPatternSignals(klines, pack) {
   const since = seen.has(key) ? seen.get(key) : null;
   const cut = logCutoff(klines);
   if (since != null && cut <= since) return;
+  // 收盘后的首个双边报价可能迟到。等快照齐全再推进记录游标，只接收刚收盘的这一根。
+  const enhanced = pack.mode === 'enhanced';
+  if (enhanced && (!pack.active?.snapshot || pack.active.t !== cut)) return;
   seen.set(key, cut);
-  const recs = ordersToLog(pack, klines, since).map((o) => makeLogRecord(o, pack, state.tf)).filter(Boolean);
+  const orders = enhanced ? [pack.active] : ordersToLog(pack, klines, since);
+  const recs = orders.map((o) => makeLogRecord(o, pack, state.tf)).filter(Boolean);
   if (!recs.length) return;
   const list = logRecords(true);
   const have = new Set(list.map(logId));
@@ -99,13 +103,28 @@ const PTS_TITLE = '入场到先触及的 TP1 或止损的价差，盈利为正�
 
 const stamp = (sec, tf) => fmtMd(sec) + ' ' + (tf === '10s' ? fmtHms(sec) : fmtHm(sec));
 
+function snapshotField(label, value) {
+  if (typeof value !== 'string' || !value) return '';
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return '\n' + label + ' ' + value.replace(/[&<>"']/g, (c) => entities[c]);
+}
+
+function snapshotTitle(s) {
+  if (!s || ![s.bid, s.ask, s.costPx, s.bookAt].every(Number.isFinite)) return '';
+  const dxy = s.dxyVote === 1 ? '偏多' : s.dxyVote === -1 ? '偏空' : '中性';
+  const time = Number.isFinite(s.bookReceivedAt) ? '接收时间 ' + stamp(s.bookReceivedAt / 1000, '10s') : '报价时间 ' + stamp(s.bookAt / 1000, '10s');
+  return ' title="' + time + '（本地时间）\n买价 ' + px(s.bid) +
+    ' · 卖价 ' + px(s.ask) + '\n估算往返成本 ' + px(s.costPx) + ' · 美元指数判断黄金' + dxy +
+    snapshotField('行情环境', s.regime) + snapshotField('历史评分', s.quality) + snapshotField('新闻风险', s.news) + '"';
+}
+
 export function logRowHtml(r) {
   const at = stamp(r.t + tfSpanMs(r.tf) / 1000, r.tf);
   const side = r.dir > 0 ? (r.observe ? '偏多' : '做多') : (r.observe ? '偏空' : '做空');
   const res = RESULT[r.result || (r.gap ? 'gap' : 'open')];
   const pts = logPoints(r);
-  return '<tr><td title="' + stamp(r.t, r.tf) + ' 开盘的 K 线，收盘时确认">' + at + '</td>' +
-    '<td class="' + (r.dir > 0 ? 'up' : 'dn') + '"' + (r.observe ? ' title="记录时该档位未通过回测检验，仅观察"' : '') + '>' + side + '</td>' +
+  return '<tr' + snapshotTitle(r.snapshot) + '><td title="' + stamp(r.t, r.tf) + ' 开盘的 K 线，收盘时确认">' + at + '</td>' +
+    '<td class="' + (r.dir > 0 ? 'up' : 'dn') + '"' + (r.observe ? ' title="该信号仅供观察"' : '') + '>' + side + '</td>' +
     '<td>' + NOW_TF_LABEL[r.tf] + ' · ' + NOW_MODE_LABEL[r.mode] + (r.atr ? ' ×' + r.atr : '') + '<small>' + r.name + '</small></td>' +
     [['入场', r.entry], ['止损', r.sl], ['TP1', r.tp1], ['TP2', r.tp2]]
       .map((x) => '<td data-k="' + x[0] + '">' + px(x[1]) + '</td>').join('') +

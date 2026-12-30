@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+
+globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+globalThis.document = { getElementById() { return null; }, documentElement: { dataset: {} } };
+globalThis.requestAnimationFrame = () => 1;
+const { state } = await import('../src/state.js');
+const { markStaleUsidx, pushUsidxBar, syncPatternFeeds, usidxDue } = await import('../src/net/usidx.js');
+const { applyBook, disconnectWs, onWs, subscribeAll } = await import('../src/net/ws.js');
+const { mergeTicker } = await import('../src/net/derive.js');
+const { judge } = await import('../src/judge/judge.js');
+
+const now = Date.now();
+const minute = Math.floor(now / 60000) * 60;
+const messages = [];
+const requests = [];
+const candle = (t, c) => ({ t, o: c, h: c, l: c, c });
+const subscriptions = () => messages.filter((msg) => msg.payload?.[1] === 'USIDX');
+const socket = { readyState: 1, send(data) { messages.push(JSON.parse(data)); }, close() {} };
+state.ws = socket;
+state.wsOk = true;
+state.tf = '1m';
+state.mkt = 'xau';
+state.ind.usidx = false;
+state.ind.pattern = true;
+state.patternMode = 'classic';
+let release;
+globalThis.fetch = async (url) => {
+  requests.push(url);
+  await new Promise((resolve) => { release = resolve; });
+  return { ok: true, status: 200, json: async () => ({ data: { list: [candle(minute, 100)] } }) };
+};
+async function waitForRequest() {
+  for (let i = 0; i < 100 && !release; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(release, '应当已发出美元指数历史请求');
+}
+
+assert.equal(await syncPatternFeeds(), false);
+state.patternMode = 'enhanced';
+const first = syncPatternFeeds();
+await waitForRequest();
+assert.match(requests[0], /USIDX\/klines\?kline_type=1m/);
+assert.equal(subscriptions().length, 1);
+assert.equal(subscriptions()[0].event, 'subscribe');
+assert.equal(await syncPatternFeeds(), false, '合并在途请求');
+pushUsidxBar('1m', candle(minute, 101));
+pushUsidxBar('1m', candle(minute + 60, 102));
+release();
+assert.equal(await first, true);
+assert.deepEqual(state.usidxBars.map((bar) => bar.c), [101, 102], '历史请求不得覆盖更新的推送数据');
+assert.equal(state.ind.usidx, false, '隐藏订阅不打开副图');
+assert.equal(pushUsidxBar('5m', candle(minute, 999)), false);
+assert.equal(pushUsidxBar('1m', candle(minute + 60, 103)), true);
+assert.equal(state.usidxTicker.last, 103);
+const pushDollar = (w) => onWs({ channel: 'tradfi.candlesticks', event: 'update',
+  result: [{ ...candle(minute + 60, 103), n: '1m_USIDX', w }] });
+pushDollar(false);
+assert.equal(state.usidxBars.at(-1).w, false);
+pushDollar(true);
+assert.equal(state.usidxBars.at(-1).w, true, '保留美元指数收盘确认');
+assert.equal(usidxDue(now), false);
+subscribeAll();
+assert.equal(subscriptions().length, 2, '重连时恢复隐藏订阅');
+state.ind.usidx = true;
+state.ind.pattern = false;
+await syncPatternFeeds();
+assert.equal(subscriptions().length, 2, '副图与增强档共用同一订阅');
+state.ind.pattern = true;
+state.ind.usidx = false;
+await syncPatternFeeds();
+assert.equal(subscriptions().length, 2);
+markStaleUsidx(now + 180000);
+assert.equal(usidxDue(now + 180000), true, '断线跨过收盘后补拉');
+
+release = null;
+const old = syncPatternFeeds();
+await waitForRequest();
+state.patternMode = 'classic';
+await syncPatternFeeds();
+assert.equal(subscriptions().at(-1).event, 'unsubscribe');
+release();
+assert.equal(await old, false);
+assert.equal(state.usidxBars.length, 0, '退出后不接受迟到响应');
+state.patternMode = 'enhanced';
+state.tf = '5m';
+assert.equal(await syncPatternFeeds(), false);
+state.tf = '1m';
+state.mkt = 'btc';
+assert.equal(await syncPatternFeeds(), false);
+assert.equal(requests.length, 2, '增强档不在其他品种或周期额外请求');
+
+state.mkt = 'xau';
+const book = { symbol: 'XAUUSD', time: now - 100, bid: '3401.5', ask: '3401.7' };
+applyBook({ ...book, time: null }, minute - 60);
+assert.equal(state.ticker.bookAt, (minute - 60) * 1000, '兼容秒级消息时间');
+onWs({ channel: 'tradfi.order_book', event: 'update', time: now, result: [book] });
+assert.equal(state.ticker.bookAt, now - 100);
+assert.ok(state.ticker.bookReceivedAt >= now);
+applyBook({ ...book, time: now - 200, bid: 10 });
+assert.equal(state.ticker.bid, 3401.5, '乱序盘口不覆盖新鲜报价');
+applyBook({ time: now - 80, bid: 3401.6 });
+assert.equal(state.ticker.bookAt, 0, '单边更新不能沿用有效双边时间');
+applyBook(book);
+assert.equal(state.ticker.bookAt, 0);
+applyBook({ ...book, time: now - 60, ask: 3200 });
+assert.equal(state.ticker.bookAt, 0, '买卖价倒挂不可用');
+applyBook({ ...book, time: now - 40, ask: 'NaN' });
+assert.equal(state.ticker.bookAt, 0);
+applyBook({ ...book, time: null }, now);
+assert.equal(state.ticker.bookAt, now, '没有行时间时采用推送消息时间');
+assert.equal(mergeTicker(state.ticker, { last: 3401 }, true).bookAt, now);
+assert.equal(mergeTicker(state.ticker, { last: 3401 }, false).bookAt, 0);
+disconnectWs();
+assert.equal(state.ticker.bookAt, 0);
+assert.equal(state.ticker.bookReceivedAt, 0);
+
+// 用方向完全相反的行情区分“有数据”和“可用于原判断栏”。
+const gold = Array.from({ length: 40 }, (_, i) => candle(minute - (40 - i) * 60, 3400 + i));
+state.usidxBars = gold.map((bar, i) => candle(bar.t, 110 - i * 0.05));
+const dxyDirection = () => judge(gold, {}, {}).factors.find((f) => f.id === 'dxy').vote;
+assert.equal(dxyDirection(), 0, '隐藏订阅不改变既有判断栏的美元指数票');
+state.ind.usidx = true;
+assert.equal(dxyDirection(), 1, '副图开启后保留原有判断逻辑');
+console.log('PASS pattern-feeds');
