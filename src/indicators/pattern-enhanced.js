@@ -6,6 +6,7 @@ import { CALENDAR_COVERAGE, patternCalendarAt } from './pattern-calendar.js';
 import { QUALITY_DATA } from './pattern-quality-data.js';
 import { qualityFor } from './pattern-quality.js';
 
+// 只用于离线回放，保持已有研究快照与评分表的口径。实时观察不设成本上限。
 export const ENHANCED_COST_R = 0.05;
 const SPAN = 900;
 const MAX_BOOK_AGE = 5000;
@@ -45,18 +46,17 @@ function calendarReason(calendar) {
   return calendar.blocked ? calendar.event + '公布窗口' : '';
 }
 
-function rejection(dir, trend, calendar, cost, risk, vote) {
+function rejection(dir, trend, calendar, vote) {
   if (!calendar.covered || calendar.blocked) return { group: 'calendar', reason: calendarReason(calendar) };
   if (trend === UNAVAILABLE) return { group: 'trend', reason: '等待已收盘的十五分钟数据' };
   if (!trend) return { group: 'trend', reason: '十五分钟趋势不明确' };
   if (trend !== dir) return { group: 'trend', reason: '形态与十五分钟趋势冲突' };
-  if (cost > ENHANCED_COST_R * risk) return { group: 'cost', reason: '往返成本超过初始风险的 5%' };
   return vote === -dir ? { group: 'dxy', reason: '美元指数与形态方向冲突' } : null;
 }
 
 export function enhancedHistoryAllows(order, trend, cost) {
-  return !rejection(order.dir, trend, patternCalendarAt(order.t + 60),
-    cost, Math.abs(order.entry - order.origSl), 0);
+  if (cost > ENHANCED_COST_R * Math.abs(order.entry - order.origSl)) return false;
+  return !rejection(order.dir, trend, patternCalendarAt(order.t + 60), 0);
 }
 
 // 历史没有逐笔报价。实时只冻结实际看到的信号，滑动窗口重放时复用原始点位和当时的过滤结果。
@@ -104,7 +104,7 @@ export function liveEnhancedContext(bars, end, now, ticker, live, trend, baseCos
   const reason = calendarReason(calendar) || newsReason || (!ready || now - closeMs >= 60000 ? '等待行情同步' :
     trend === UNAVAILABLE ? '十五分钟数据不足' : !trend ? '十五分钟趋势不明确' :
     !book ? '等待新鲜的买卖报价' : vote == null ? '等待美元指数同步' :
-    rejection(trend, trend, calendar, cost, risk, vote)?.reason);
+    rejection(trend, trend, calendar, vote)?.reason);
   const resume = calendar.blocked && tzParts('Asia/Shanghai', new Date(calendar.end * 1000));
   const view = {
     trend: direction,
@@ -148,7 +148,7 @@ export function liveEnhancedContext(bars, end, now, ticker, live, trend, baseCos
     if (trend === UNAVAILABLE || vote == null) return fail(blocked || '等待十五分钟线和美元指数同步');
     // 取所需行情齐全后的第一份有效报价。等待美元指数期间收到的旧报价不能覆盖更新的盘口。
     if (!book || book.bookAt < closeMs || book.bookReceivedAt < closeMs) return fail(blocked || '等待收盘后的双边报价');
-    const decision = attempt.block || rejection(order.dir, trend, calendar, cost, risk, vote);
+    const decision = attempt.block || rejection(order.dir, trend, calendar, vote);
     // 中间价作为纸面参考价，往返成本单独扣一次，避免买卖价差重复计入。
     const entry = (book.bid + book.ask) / 2;
     const delta = entry - order.entry;

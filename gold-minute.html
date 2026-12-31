@@ -625,7 +625,7 @@ try {
           <button type="button" data-pattern-mode="classic" aria-pressed="true" title="经典：全周期 TP1 与止损严格 1:1；止损的 ATR 倍数可用下方滑杆调节，以下为默认值。1m 采用紧凑 2 ATR 止损 / 2R TP2，顺大均线结合大区间支撑压力位（60m/120m 高低点、前 15m/1h 高低点、确认波段支压）企稳/扫荡收回与 EMA20 回踩，并防追极值；3m/5m/15m 顺本周期 EMA20/50/100（ER≥0.15）做反转与 20 根顺势突破（黄金 4 ATR 止损 / 2.3R TP2）；黄金 1h 只顺日线做反转与突破">经典</button>
           <button type="button" data-pattern-mode="strict" aria-pressed="false" title="稳健：全周期 TP1 与止损严格 1:1；1m/3m/5m/15m 顺本周期均线只做高效率反转形态（ER≥0.22）并止损后 2 根冷却；黄金 1h 只顺日线做 20 根突破">稳健</button>
           <button type="button" data-pattern-mode="xaudz" aria-pressed="false" title="xaudz 增强版（仅适用于 XAUUSD 1 分钟）：EMA100 斜率与强实体确认 + 持仓不因同向重触发中断 + TP1 移动保本">xaudz</button>
-          <button type="button" data-pattern-mode="enhanced" aria-pressed="false" title="仅供黄金一分钟图实验观察。经典形态须符合已收盘的十五分钟趋势，同时检查实时点差、美元指数和经济日历。往返成本上限为初始止损距离的 5%。">多周期增强</button>
+          <button type="button" data-pattern-mode="enhanced" aria-pressed="false" title="仅供黄金一分钟图实验观察。经典形态须符合已收盘的十五分钟趋势，同时检查美元指数和经济日历。往返成本只作显示，不限制信号。">多周期增强</button>
         </div>
         <div class="pat-tabs" role="tablist" aria-label="交易面板">
           <button type="button" id="btnPatternSignal" role="tab" aria-selected="true" aria-controls="patSignalPage">总览</button>
@@ -706,7 +706,7 @@ try {
             <div id="patFilters" hidden>
               <dl class="pat-filters" aria-label="多周期增强实时过滤条件">
                 <dt>十五分钟趋势</dt><dd id="patTrend15"></dd>
-                <dt>往返成本</dt><dd id="patLiveCost" title="按 0.25 美元和实际点差中的较大值估算往返成本，不得超过初始止损距离的 5%。"></dd>
+                <dt>往返成本</dt><dd id="patLiveCost" title="按 0.25 美元和实际点差中的较大值估算往返成本，百分比为占初始止损距离的比例。只作显示，不限制信号。"></dd>
                 <dt>美元指数</dt><dd id="patDxy"></dd>
                 <dt>经济日历</dt><dd id="patCalendar"></dd>
               </dl>
