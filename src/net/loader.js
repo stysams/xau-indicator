@@ -1,5 +1,6 @@
 import { AVERAGE_TFS } from '../indicators/moving-average.js';
-import { signalDepth, signalTfs } from '../indicators/pattern-tf.js';
+import { kcNeedsHtf, signalDepth, signalTfs } from '../indicators/pattern-tf.js';
+import { KC_HTF } from '../indicators/pattern-kc.js';
 import { mtfLadder } from '../judge/votes.js';
 import { deriveTicker, mergeTicker } from './derive.js';
 import { barsReady, ensureBars } from './kstore.js';
@@ -70,13 +71,14 @@ export async function loadMain(force) {
   }
 }
 
-// 当前页面用得到的周期。4 小时、3 分只有大周期对照、均线选了、形态面板要列信号或有未结束的点位记录才需要
+// 当前页面用得到的周期。4 小时、3 分只有大周期对照、均线选了、形态面板要列信号、KC 档要用或有未结束的点位记录才需要
 export function neededTfs() {
   const need = new Set(['1m', '5m', '15m', '1h', '1d']);
   mtfLadder(state.tf).forEach((x) => { if (x.id !== '10s') need.add(x.id); });
   (state.averageLines || []).forEach((line) => need.add(line.tf));
   openLogTfs().forEach((tf) => need.add(tf));
   signalTfs().forEach((tf) => need.add(tf));
+  if (kcNeedsHtf()) need.add(KC_HTF);
   return AVERAGE_TFS.filter((tf) => need.has(tf));
 }
 

@@ -876,7 +876,7 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
         key: 'sl', price: active.sl, yy: ySl,
         color: active.breakeven ? '#15803d' : '#dc2626',
         dash: '', w: '1.35',
-        lab: (active.breakeven ? '保本止损(' : '止损(') + px(active.sl) + ')',
+        lab: (active.breakeven ? (pack.mode === 'kc' ? '移动止损(' : '保本止损(') : '止损(') + px(active.sl) + ')',
       },
       {
         key: 'entry', price: active.entry, yy: yEntry,

@@ -248,6 +248,8 @@ export function loadInd() {
     if (typeof raw.patternMode === 'string') state.patternMode = normalizePanelMode(raw.patternMode);
     if (typeof raw.patternCostFree === 'boolean') state.patternCostFree = raw.patternCostFree;
     if (typeof raw.patternLossPause === 'boolean') state.patternLossPause = raw.patternLossPause;
+    if (typeof raw.patternKcMacd === 'boolean') state.patternKcMacd = raw.patternKcMacd;
+    if (typeof raw.patternKcHtf === 'boolean') state.patternKcHtf = raw.patternKcHtf;
     if (typeof raw.patternBeep === 'boolean') state.patternBeep = raw.patternBeep;
     if (raw.patternAtr && typeof raw.patternAtr === 'object') {
       state.patternAtr = {};
@@ -278,6 +280,8 @@ export function saveInd() {
       patternMode: normalizePanelMode(state.patternMode),
       patternCostFree: !!state.patternCostFree,
       patternLossPause: !!state.patternLossPause,
+      patternKcMacd: !!state.patternKcMacd,
+      patternKcHtf: !!state.patternKcHtf,
       patternBeep: !!state.patternBeep,
       patternAtr: Object.assign({}, state.patternAtr),
       patternLevelsOn: !!state.patternLevelsOn,

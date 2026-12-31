@@ -1,7 +1,7 @@
 // 由 tools/pattern-backtest/run.mjs --write 生成，勿手改；重新回测后覆盖。
 // 浮窗「回测检验」按 品种:周期:档位 读取；没有记录的组合显示「未检验」。
 export const PATTERN_VALIDATION = {
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-12-31",
   "rule": "训练段（前 60%）与测试段（后 40%）扣成本后每笔净 R 都 > 0 且都高于同段随机入场基线；测试段 ≥ 100 笔，优势超过 2 个标准误",
   "results": {
     "xau:1m:classic": {
@@ -40,6 +40,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 1904,
       "trainR": -0.062,
       "trainBaseR": -0.111,
+      "from": "2026-03-05",
+      "to": "2026-12-23"
+    },
+    "xau:1m:kc": {
+      "verdict": "fail",
+      "n": 2151,
+      "avgR": -0.014,
+      "se": 0.02,
+      "winRate": 0.459,
+      "baseR": -0.051,
+      "trainN": 1887,
+      "trainR": -0.029,
+      "trainBaseR": -0.08,
       "from": "2026-03-05",
       "to": "2026-12-23"
     },
@@ -95,6 +108,19 @@ export const PATTERN_VALIDATION = {
       "from": "2026-03-05",
       "to": "2026-12-23"
     },
+    "xau:3m:kc": {
+      "verdict": "fail",
+      "n": 440,
+      "avgR": -0.132,
+      "se": 0.072,
+      "winRate": 0.334,
+      "baseR": 0.032,
+      "trainN": 734,
+      "trainR": -0.126,
+      "trainBaseR": -0.103,
+      "from": "2026-03-05",
+      "to": "2026-12-23"
+    },
     "xau:5m:classic": {
       "verdict": "fail",
       "n": 1048,
@@ -131,6 +157,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 1026,
       "trainR": 0.005,
       "trainBaseR": -0.025,
+      "from": "2025-09-02",
+      "to": "2026-12-22"
+    },
+    "xau:5m:kc": {
+      "verdict": "fail",
+      "n": 417,
+      "avgR": -0.129,
+      "se": 0.07,
+      "winRate": 0.343,
+      "baseR": -0.032,
+      "trainN": 658,
+      "trainR": -0.191,
+      "trainBaseR": -0.171,
       "from": "2025-09-02",
       "to": "2026-12-22"
     },
@@ -173,6 +212,19 @@ export const PATTERN_VALIDATION = {
       "from": "2025-09-01",
       "to": "2026-12-22"
     },
+    "xau:15m:kc": {
+      "verdict": "fail",
+      "n": 136,
+      "avgR": -0.138,
+      "se": 0.115,
+      "winRate": 0.346,
+      "baseR": -0.006,
+      "trainN": 212,
+      "trainR": -0.165,
+      "trainBaseR": -0.009,
+      "from": "2025-09-01",
+      "to": "2026-12-22"
+    },
     "xau:1h:classic": {
       "verdict": "pass",
       "n": 169,
@@ -209,6 +261,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 131,
       "trainR": 0.322,
       "trainBaseR": 0.02,
+      "from": "2025-08-15",
+      "to": "2026-12-22"
+    },
+    "xau:1h:kc": {
+      "verdict": "insufficient",
+      "n": 61,
+      "avgR": -0.057,
+      "se": 0.162,
+      "winRate": 0.393,
+      "baseR": 0.045,
+      "trainN": 82,
+      "trainR": 0.179,
+      "trainBaseR": 0.073,
       "from": "2025-08-15",
       "to": "2026-12-22"
     },
@@ -251,6 +316,19 @@ export const PATTERN_VALIDATION = {
       "from": "2026-12-19",
       "to": "2026-12-22"
     },
+    "eth:1m:kc": {
+      "verdict": "insufficient",
+      "n": 27,
+      "avgR": -1.157,
+      "se": 0.352,
+      "winRate": 0.296,
+      "baseR": -2.201,
+      "trainN": 38,
+      "trainR": -1.799,
+      "trainBaseR": -1.91,
+      "from": "2026-12-19",
+      "to": "2026-12-22"
+    },
     "eth:3m:classic": {
       "verdict": "insufficient",
       "n": 49,
@@ -287,6 +365,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 53,
       "trainR": 0.097,
       "trainBaseR": -0.472,
+      "from": "2026-12-19",
+      "to": "2026-12-22"
+    },
+    "eth:3m:kc": {
+      "verdict": "insufficient",
+      "n": 9,
+      "avgR": 0.369,
+      "se": 0.848,
+      "winRate": 0.556,
+      "baseR": -0.756,
+      "trainN": 14,
+      "trainR": -1.275,
+      "trainBaseR": -0.468,
       "from": "2026-12-19",
       "to": "2026-12-22"
     },
@@ -329,6 +420,19 @@ export const PATTERN_VALIDATION = {
       "from": "2026-12-09",
       "to": "2026-12-22"
     },
+    "eth:5m:kc": {
+      "verdict": "insufficient",
+      "n": 16,
+      "avgR": -0.407,
+      "se": 0.351,
+      "winRate": 0.375,
+      "baseR": -0.777,
+      "trainN": 22,
+      "trainR": -0.367,
+      "trainBaseR": -0.714,
+      "from": "2026-12-09",
+      "to": "2026-12-22"
+    },
     "eth:15m:classic": {
       "verdict": "insufficient",
       "n": 41,
@@ -365,6 +469,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 46,
       "trainR": 0.183,
       "trainBaseR": -0.156,
+      "from": "2026-12-09",
+      "to": "2026-12-22"
+    },
+    "eth:15m:kc": {
+      "verdict": "insufficient",
+      "n": 3,
+      "avgR": 1.741,
+      "se": 0.266,
+      "winRate": 1,
+      "baseR": -0.134,
+      "trainN": 5,
+      "trainR": 0.558,
+      "trainBaseR": -0.241,
       "from": "2026-12-09",
       "to": "2026-12-22"
     },
@@ -407,6 +524,19 @@ export const PATTERN_VALIDATION = {
       "from": "2026-12-19",
       "to": "2026-12-22"
     },
+    "btc:1m:kc": {
+      "verdict": "insufficient",
+      "n": 25,
+      "avgR": -1.682,
+      "se": 0.382,
+      "winRate": 0.16,
+      "baseR": -1.939,
+      "trainN": 29,
+      "trainR": -1.366,
+      "trainBaseR": -1.582,
+      "from": "2026-12-19",
+      "to": "2026-12-22"
+    },
     "btc:3m:classic": {
       "verdict": "insufficient",
       "n": 47,
@@ -443,6 +573,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 44,
       "trainR": -0.1,
       "trainBaseR": -0.514,
+      "from": "2026-12-19",
+      "to": "2026-12-22"
+    },
+    "btc:3m:kc": {
+      "verdict": "insufficient",
+      "n": 8,
+      "avgR": 0.491,
+      "se": 0.953,
+      "winRate": 0.5,
+      "baseR": -0.828,
+      "trainN": 13,
+      "trainR": -0.757,
+      "trainBaseR": -0.603,
       "from": "2026-12-19",
       "to": "2026-12-22"
     },
@@ -485,6 +628,19 @@ export const PATTERN_VALIDATION = {
       "from": "2026-12-09",
       "to": "2026-12-22"
     },
+    "btc:5m:kc": {
+      "verdict": "insufficient",
+      "n": 21,
+      "avgR": -0.099,
+      "se": 0.403,
+      "winRate": 0.429,
+      "baseR": -0.729,
+      "trainN": 26,
+      "trainR": -0.654,
+      "trainBaseR": -0.668,
+      "from": "2026-12-09",
+      "to": "2026-12-22"
+    },
     "btc:15m:classic": {
       "verdict": "insufficient",
       "n": 48,
@@ -521,6 +677,19 @@ export const PATTERN_VALIDATION = {
       "trainN": 34,
       "trainR": -0.005,
       "trainBaseR": -0.198,
+      "from": "2026-12-09",
+      "to": "2026-12-22"
+    },
+    "btc:15m:kc": {
+      "verdict": "insufficient",
+      "n": 6,
+      "avgR": 1.001,
+      "se": 1.546,
+      "winRate": 0.5,
+      "baseR": -0.313,
+      "trainN": 4,
+      "trainR": -0.38,
+      "trainBaseR": -0.299,
       "from": "2026-12-09",
       "to": "2026-12-22"
     }

@@ -78,6 +78,7 @@ export function drawChart(klines, ticker, hover) {
   const poc = state.ind.poc ? getPoc(klines, view) : null;
   const div3 = state.ind.div3 ? getDiv3(klines) : null;
   const pattern = state.ind.pattern ? getPatternPlan(klines, ticker) : null;
+  const rails = pattern && pattern.ok && pattern.rails;
   const patLevels = state.ind.pattern && state.patternLevelsOn ? getPatternLevels(klines) : null;
   let lo = Infinity, hi = -Infinity;
   vis.forEach((k) => { lo = Math.min(lo, k.l); hi = Math.max(hi, k.h); });
@@ -103,6 +104,11 @@ export function drawChart(klines, ticker, hover) {
     [fastTr.entry, fastTr.tp, fastTr.sl].forEach((v) => {
       if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     });
+  }
+  if (rails) {
+    [rails.up1, rails.up2, rails.lo1, rails.lo2].forEach((line) => line.slice(view.start, view.end).forEach((v) => {
+      if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }));
   }
   if (pattern && pattern.ok) {
     if (pattern.active) {
@@ -626,6 +632,17 @@ export function drawChart(klines, ticker, hover) {
     legendY += 14;
   });
   if (legendRows.length) svg.appendChild(legend);
+
+  // KC 档的双通道，只画到最后一根已收盘的 K 线
+  if (rails) {
+    const kcLine = (key, stroke, width, dash) => {
+      const d = lineSegD(rails[key].slice(i0, i0 + nBars), x, y);
+      if (d) svg.appendChild(svgEl('path', { id: 'ck-kc-' + key, d: d, fill: 'none', stroke: stroke, 'stroke-width': width, 'stroke-dasharray': dash, opacity: '.75' }));
+    };
+    kcLine('mid', 'var(--ink-3)', '1.4', '');
+    ['up1', 'lo1'].forEach((key) => kcLine(key, 'var(--accent)', '1.3', ''));
+    ['up2', 'lo2'].forEach((key) => kcLine(key, 'var(--warn)', '1.3', '2 3'));
+  }
 
   if (stPack && stPack.ok) {
     const stUpVis = stPack.up.slice(i0, i0 + nBars);

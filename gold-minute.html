@@ -625,6 +625,7 @@ try {
           <button type="button" data-pattern-mode="classic" aria-pressed="true" title="经典：全周期 TP1 与止损严格 1:1；止损的 ATR 倍数可用下方滑杆调节，以下为默认值。1m 采用紧凑 2 ATR 止损 / 2R TP2，顺大均线结合大区间支撑压力位（60m/120m 高低点、前 15m/1h 高低点、确认波段支压）企稳/扫荡收回与 EMA20 回踩，并防追极值；3m/5m/15m 顺本周期 EMA20/50/100（ER≥0.15）做反转与 20 根顺势突破（黄金 4 ATR 止损 / 2.3R TP2）；黄金 1h 只顺日线做反转与突破">经典</button>
           <button type="button" data-pattern-mode="strict" aria-pressed="false" title="稳健：全周期 TP1 与止损严格 1:1；1m/3m/5m/15m 顺本周期均线只做高效率反转形态（ER≥0.22）并止损后 2 根冷却；黄金 1h 只顺日线做 20 根突破">稳健</button>
           <button type="button" data-pattern-mode="xaudz" aria-pressed="false" title="xaudz 增强版（仅适用于 XAUUSD 1 分钟）：EMA100 斜率与强实体确认 + 持仓不因同向重触发中断 + TP1 移动保本">xaudz</button>
+          <button type="button" data-pattern-mode="kc" aria-pressed="false" title="KC 高级趋势战法：双肯特纳通道（EMA50，内轨 2.75 / 外轨 3.75 倍波幅）。触及外轨后收盘站回内轨时进场，默认多空都做，「设置」里可改为只顺 4 小时 EMA200。止损在外轨，收盘过中轨后移到中轨；TP1、TP2 为对侧内轨、外轨。黄金 1 分使用专用规则：触轨后 10 根内收回都算，止损放到触轨极值外，点差占比过高的单不开。黄金 1 / 3 / 5 / 15 分未通过回测检验，1 小时样本不足，均仅供观察">KC 趋势</button>
           <button type="button" data-pattern-mode="enhanced" aria-pressed="false" title="仅供黄金一分钟图实验观察。经典形态须符合已收盘的十五分钟趋势，同时检查美元指数和经济日历。往返成本只作显示，不限制信号。">多周期增强</button>
         </div>
         <div class="pat-tabs" role="tablist" aria-label="交易面板">
@@ -755,6 +756,20 @@ try {
               <div class="pat-val pat-log-bar">
                 <span class="pat-cost" id="patCost">--</span>
                 <button type="button" class="pat-btn" id="btnPatternCost" aria-pressed="false" title="点差成本占止损的比例过高时默认不开单（1 分上限 8%，3 / 5 / 15 分上限 5%）。放开后这类单也会显示，并按仅观察处理。黄金 1 分两年回看：被挡的单每笔平均约 −0.10R 至 −0.22R，未被挡的约 −0.02R 至 −0.04R">放开限制</button>
+              </div>
+            </div>
+            <div class="pat-row" id="patKcRow" hidden>
+              <div class="pat-key">MACD 过滤</div>
+              <div class="pat-val pat-log-bar">
+                <span class="pat-cost" id="patKc">--</span>
+                <button type="button" class="pat-btn" id="btnPatternKcMacd" aria-pressed="true" title="原脚本默认启用。关闭后黄金 1 分的信号约多一倍，回看每笔盈亏略差，并按仅观察显示">启用</button>
+              </div>
+            </div>
+            <div class="pat-row" id="patKcHtfRow" hidden>
+              <div class="pat-key">4 小时方向</div>
+              <div class="pat-val pat-log-bar">
+                <span class="pat-cost" id="patKcHtf">--</span>
+                <button type="button" class="pat-btn" id="btnPatternKcHtf" aria-pressed="false" title="原脚本只顺 4 小时 EMA200 做一侧。黄金 1 分回看：启用后信号间隔中位约 3 小时，不启用约 1.6 小时，每笔盈亏没有显著差别">只顺 4 小时</button>
               </div>
             </div>
             <div class="pat-row" id="patPauseRow" hidden>

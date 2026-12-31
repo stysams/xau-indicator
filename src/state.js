@@ -202,6 +202,10 @@ export const state = {
   patternCollapsed: false,
   patternCostFree: false,
   patternLossPause: false,
+  // KC 档的 MACD 柱过滤，原脚本默认启用
+  patternKcMacd: true,
+  // KC 档只顺 4 小时方向：原脚本的做法，常常几小时没有信号，默认关闭
+  patternKcHtf: false,
   // 经典档止损的 ATR 倍数，键为「品种:周期」；没有记录的沿用默认倍数
   patternAtr: {},
   patternLevelsOn: false,

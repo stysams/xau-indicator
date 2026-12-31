@@ -9,15 +9,16 @@ import { createObservations, enhancedHistoryAllows, liveEnhancedContext, trend15
 import { classifyRegime, regimeAligned } from './pattern-regime.js';
 import { newsView } from './pattern-news.js';
 import { findXaudzSetups, XAUDZ_MIN_BARS } from './xaudz.js';
+import { KC_HTF, KC_MIN_BARS, kcArmed, kcBothDirs, kcHtfDirs, kcLevels, kcRule, kcSeries, kcSignal, kcSupports, kcTrail } from './pattern-kc.js';
 
-export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz', 'enhanced'];
+export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz', 'kc', 'enhanced'];
 
 export function normalizePatternMode(v) {
   return PATTERN_MODES.indexOf(v) >= 0 ? v : 'classic';
 }
 
 // safe（防追顶）的计算保留给离线回测，旧设置里存的这一档在页面上按经典处理。
-export const PANEL_MODES = ['classic', 'strict', 'xaudz', 'enhanced'];
+export const PANEL_MODES = ['classic', 'strict', 'xaudz', 'kc', 'enhanced'];
 
 export function normalizePanelMode(v) {
   return PANEL_MODES.indexOf(v) >= 0 ? v : 'classic';
@@ -83,6 +84,18 @@ export function stepOrder(o, bar, i, beOffset) {
   if (d * (fav - o.tp2) >= 0) {
     return close('tp2', d * (bar.o - o.tp2) >= 0 ? bar.o : o.tp2);
   }
+  return false;
+}
+
+// TP1 触达后保本位离开仓价的距离。止损已移到更有利的位置时（KC 档）不往回放
+function beOffsetOf(o) {
+  return Math.max(o.atr * BE_CUSHION_ATR, o.dir * (o.sl - o.entry));
+}
+
+// KC 档逐根推进：先按现有止损与目标结算，未平仓再用本根收盘移动止损
+export function stepKcOrder(o, bar, i, series) {
+  if (stepOrder(o, bar, i, beOffsetOf(o))) return true;
+  kcTrail(o, bar, series, i);
   return false;
 }
 
@@ -1032,6 +1045,108 @@ function computeXaudzPlan(klines, ticker, now) {
   };
 }
 
+// KC 档。opts.kcMacd：MACD 柱过滤，默认启用；opts.kcHtf：只顺 4 小时方向，默认关闭；
+// opts.htf：4 小时线，不传时由足够长的本周期 K 线合成（离线回测），只在 kcHtf 启用时用到
+function computeKcPlan(klines, ticker, now, opts) {
+  const useMacd = !(opts && opts.kcMacd === false);
+  const useHtf = !!(opts && opts.kcHtf);
+  const rule = kcRule(state.mkt, state.tf);
+  const why = (useHtf ? '顺 4 小时 EMA200，' : '多空都做，') + '等价格触及外轨 KC2 后收盘站回内轨 KC1。止损在外轨' + (rule.swing ? '与触轨极值之外' : '') + '，收盘过中轨后移到中轨；TP1、TP2 为对侧内轨、外轨。';
+  const pack = {
+    ...emptyPlan(now, 'kc', why),
+    // 与默认规则不同的地方；有改动时回测结论不适用
+    kcChanged: [].concat(useMacd ? [] : '已关闭 MACD 过滤', useHtf ? '只顺 4 小时方向' : []),
+    multText: '止损 KC2' + (rule.swing ? ' 与触轨极值外' : '') + ' | TP1 对侧 KC1 | TP2 对侧 KC2',
+  };
+  const stop = (label) => ({ ...pack, label: label, rfSignal: label });
+  if (!kcSupports(state.tf)) return stop('KC 趋势不支持该周期');
+  if (!klines || klines.length <= KC_MIN_BARS) return stop('需要至少 ' + (KC_MIN_BARS + 1) + ' 根 K 线');
+
+  const n = klines.length;
+  const end = pbClosedEnd(klines);
+  const s = kcSeries(klines, rule);
+  const dirs = useHtf ? kcHtfDirs(klines, state.tf, opts.htf, mkt().hasSession) : kcBothDirs(klines, s);
+  if (!dirs) return stop('等待 4 小时数据');
+  // 成本占止损比例过高的单不开
+  const costly = (entry, sl) => rule.maxCostR > 0 && tradeCostPx(entry, mkt()) > rule.maxCostR * Math.abs(entry - sl);
+  const atrArr = wilderAtrSeries(klines, 14);
+  const floor = mkt().atrFloor || 0.4;
+  const history = [];
+  const marks = [];
+  let active = null;
+  let skipI = -1;
+  for (let i = KC_MIN_BARS; i <= end; i++) {
+    const k = klines[i];
+    if (active && stepKcOrder(active, k, i, s)) {
+      history.push(active);
+      active = null;
+    }
+    // 持仓期间不理会新信号，也不反手，与原脚本一致
+    const dir = active ? 0 : kcSignal(klines, s, dirs, i, useMacd, rule);
+    if (!dir) continue;
+    const lv = kcLevels(klines, s, i, dir, rule);
+    if (costly(k.c, lv.sl)) {
+      skipI = i;
+      continue;
+    }
+    const base = {
+      i: i, t: k.t, dir: dir, entry: k.c, sl: lv.sl, tp1: lv.tp1, tp2: lv.tp2,
+      pattern: { dir: dir, name: 'KC 回拉', code: dir > 0 ? 'kc_up' : 'kc_dn', bars: 2 },
+      session: sessionProfileForTs(k.t * 1000, state.tf),
+    };
+    marks.push(base);
+    active = {
+      ...base, id: k.t + ':' + dir + ':' + base.pattern.code, origSl: lv.sl,
+      atr: Math.max(atrArr[i] || 0, floor),
+      status: 'open', hitTp1: false, hitTp1I: -1, breakeven: false, exitI: -1, exitPx: null,
+    };
+  }
+
+  const lastClosed = history[history.length - 1] || null;
+  const lastPx = ticker && Number.isFinite(ticker.last) && ticker.last > 0 ? ticker.last : klines[n - 1].c;
+  let fDir = !active && end < n - 1 ? kcSignal(klines, s, dirs, n - 1, useMacd, rule) : 0;
+  if (fDir && costly(klines[n - 1].c, kcLevels(klines, s, n - 1, fDir, rule).sl)) fDir = 0;
+  const forming = fDir ? { dir: fDir, name: 'KC 回拉', code: fDir > 0 ? 'kc_up' : 'kc_dn', bars: 2 } : null;
+  const trendDir = useHtf ? dirs[end] : 0;
+  const armed = active ? 0 : kcArmed(klines, s, dirs, end, rule);
+  const wait = [].concat(trendDir > 0 ? [] : '上 ' + px(s.up2[end]), trendDir < 0 ? [] : '下 ' + px(s.lo2[end]));
+  let rfSignal = '等触外轨 ' + wait.join(' / ');
+  if (active) {
+    rfSignal = active.hitTp1 ? '已触TP1 · 移动止损'
+      : (active.breakeven ? '止损已移过开仓价' : (active.i === end ? (active.dir > 0 ? '新触发做多' : '新触发做空') : '持有'));
+  } else if (forming) rfSignal = '预备 · ' + forming.name;
+  else if (skipI >= 0 && end - skipI <= 2) rfSignal = '止损过窄 · 点差占比高，不开单';
+  else if (armed) rfSignal = armed > 0 ? '已触下外轨 · 等收回内轨' : '已触上外轨 · 等收回内轨';
+  else if (lastClosed && end - lastClosed.exitI <= 2) {
+    rfSignal = lastClosed.status === 'tp2' ? '已达TP2止盈' : (lastClosed.status === 'sl' ? '已触发止损' : '移动止损离场');
+  }
+  const pnlPts = active ? active.dir * (lastPx - active.entry) : null;
+  const visible = (arr) => arr.map((v, i) => (i < KC_MIN_BARS || i > end ? null : v));
+  return {
+    ...pack,
+    ok: true,
+    // 移动止损每根收盘都可能变，主图靠 end 与 sl 判断要不要重画
+    sig: ['kc', end, klines[end].t, active && active.id, active && active.sl, active && active.hitTp1, forming && forming.code,
+      trendDir, marks.length, history.length, useMacd, useHtf, rule.id].join('|'),
+    trendDir: trendDir,
+    trendLab: useHtf ? '4 小时' + (trendDir > 0 ? '偏多' : (trendDir < 0 ? '偏空' : '持平')) : '多空都做',
+    label: active ? (active.dir > 0 ? '多头' : '空头') + ' · KC 回拉 · 开 ' + px(active.entry)
+      : (forming ? '预备' + (forming.dir > 0 ? '多' : '空') + ' · KC 回拉' : 'KC 趋势 · 观望'),
+    rfSignal: rfSignal,
+    active: active,
+    lastClosed: lastClosed,
+    forming: forming,
+    orderSession: active ? active.session : pack.session,
+    history: history,
+    marks: marks.slice(-12),
+    stats: summarizeTrades(history),
+    lastPx: lastPx,
+    pnlPts: pnlPts,
+    pnlPct: active ? (pnlPts / active.entry) * 100 : null,
+    rails: { mid: visible(s.mid), up1: visible(s.up1), lo1: visible(s.lo1), up2: visible(s.up2), lo2: visible(s.lo2) },
+  };
+}
+
 // opts.daily：1h 周期用的日线；不传时由足够长的 1h K 线合成（离线回测）
 // opts.costFree：放开成本限制，成本占比过高的单也开，并标 overCost。只由页面开关传入，离线回测始终按限制计算
 // opts.atrMult：经典档止损的 ATR 倍数，只由页面滑杆传入；不传为默认倍数，离线回测始终用默认
@@ -1040,6 +1155,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
   if (mode === 'xaudz') return computeXaudzPlan(klines, ticker, now);
+  if (mode === 'kc') return computeKcPlan(klines, ticker, now, opts);
   const enhanced = mode === 'enhanced';
   if (enhanced && (state.mkt !== 'xau' || state.tf !== '1m')) {
     const why = '多周期增强仅支持黄金 1 分钟';
@@ -1418,8 +1534,19 @@ export function liveOrder(order, bar, live) {
   if (!order || !bar || bar.t <= order.t) return order || null;
   const o = { ...order };
   const c = Number.isFinite(live) ? live : bar.c;
-  stepOrder(o, { ...bar, c: c, h: Math.max(bar.h, c), l: Math.min(bar.l, c) }, o.i + 1, o.atr * BE_CUSHION_ATR);
+  stepOrder(o, { ...bar, c: c, h: Math.max(bar.h, c), l: Math.min(bar.l, c) }, o.i + 1, beOffsetOf(o));
   return o;
+}
+
+// 页面推送维护的 4 小时线；末根还没走完也传入，算方向时只用已收盘的
+export function kcHtfBars() {
+  return (state.mtf && state.mtf[KC_HTF]) || [];
+}
+
+// 4 小时线与开关变了要重算
+export function kcKey(htf) {
+  const last = htf[htf.length - 1];
+  return [htf.length, last ? last.t : '', state.patternKcMacd, state.patternKcHtf].join('@');
 }
 
 const observations = createObservations();
@@ -1449,8 +1576,10 @@ export function getPatternPlan(klines, ticker) {
   const daily = patternH1Cfg(state.tf) ? ((state.mtf && state.mtf['1d']) || []) : null;
   const dLast = daily && daily[daily.length - 1];
   const atrMult = mode === 'classic' ? panelAtrMult(state.tf) : null;
+  const htf = mode === 'kc' ? kcHtfBars() : null;
   const key = [
     mode,
+    htf ? kcKey(htf) : '',
     klines && klines.length,
     last && last.t,
     last && last.o,
@@ -1469,11 +1598,12 @@ export function getPatternPlan(klines, ticker) {
   if (state._patternKey === key && state._pattern) return state._pattern;
   const pack = computePatternPlan(klines, ticker, now, mode, {
     daily: daily, costFree: !!state.patternCostFree, atrMult: atrMult, lossPause: !!state.patternLossPause,
+    htf: htf, kcMacd: state.patternKcMacd, kcHtf: state.patternKcHtf,
   });
   // 浮窗、主图、悬停与信号线统一读这个标记；计算与离线回测不受影响。
-  // 回测结论只对默认倍数、有成本限制、不暂停的规则成立：拉动过 ATR 滑杆、窗口里出现超限的单、或启用了连损暂停，一律按仅观察
+  // 回测结论只对默认倍数、有成本限制、不暂停、KC 档默认设置的规则成立：改动过任何一项，一律按仅观察
   pack.observeOnly = patternObserveOnly(state.mkt, state.tf, mode) || pack.overCost > 0 || atrMult != null ||
-    !!(pack.lossPause && pack.lossPause.on);
+    !!(pack.lossPause && pack.lossPause.on) || !!(pack.kcChanged && pack.kcChanged.length);
   state._patternKey = key;
   state._pattern = pack;
   return pack;

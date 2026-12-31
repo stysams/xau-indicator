@@ -6,12 +6,14 @@ import {
   BE_CUSHION_ATR,
   PATTERN_STATS_MIN_N,
   computePatternPlan,
+  stepKcOrder,
   stepOrder,
   summarizeTrades,
   tradeCostPx,
   tradeR,
   wilderAtrSeries,
 } from '../../src/indicators/pattern.js';
+import { kcRule, kcSeries } from '../../src/indicators/pattern-kc.js';
 import { MARKETS, state } from '../../src/state.js';
 
 export const SPLIT_FRAC = 0.6;
@@ -98,6 +100,7 @@ export function randomBaseline(bars, templates, market, opts) {
     };
   }).filter((x) => Number.isFinite(x.riskAtr) && x.riskAtr > 0);
   const beAtr = o.beOffsetAtr != null ? o.beOffsetAtr : BE_CUSHION_ATR;
+  const step = o.step || ((ord, bar, j) => stepOrder(ord, bar, j, ord.atr * beAtr));
   const rs = [];
   const draws = o.draws || 3000;
   for (let d = 0; d < draws; d++) {
@@ -108,13 +111,13 @@ export function randomBaseline(bars, templates, market, opts) {
     const risk = tp.riskAtr * unit;
     const entry = bars[i].c;
     const ord = {
-      dir, entry, i,
+      dir, entry, i, atr: unit,
       sl: entry - dir * risk, origSl: entry - dir * risk,
       tp1: entry + dir * risk * tp.tp1R, tp2: entry + dir * risk * tp.tp2R,
       hitTp1: false, breakeven: false, status: 'open', exitI: -1, exitPx: null,
     };
     let closed = false;
-    for (let j = i + 1; j < n && !closed; j++) closed = stepOrder(ord, bars[j], j, unit * beAtr);
+    for (let j = i + 1; j < n && !closed; j++) closed = step(ord, bars[j], j);
     if (!closed) continue;
     const r = tradeR(ord, tradeCostPx(entry, market));
     if (r != null) rs.push(r);
@@ -143,7 +146,10 @@ export function evaluate(bars, mktId, tf, mode, opts) {
   const closed = plan.history;
   const train = summarizeTrades(closed.filter((t) => t.i < splitI), market);
   const test = summarizeTrades(closed.filter((t) => t.i >= splitI), market);
+  // KC 档的止损随通道移动，随机基线也要用同一套出场规则
+  const series = mode === 'kc' ? kcSeries(bars, kcRule(mktId, tf)) : null;
   const baseOpts = {
+    ...(series ? { step: (ord, bar, j) => stepKcOrder(ord, bar, j, series) } : {}),
     draws: o.draws || 3000,
     seed: o.seed || 20261201,
     beOffsetAtr: mode === 'xaudz' ? 0 : BE_CUSHION_ATR,

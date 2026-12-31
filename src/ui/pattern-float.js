@@ -6,10 +6,10 @@ import {
 import { costLimitView, lossPauseView, patternWording } from '../indicators/pattern-status.js';
 import { getPatternLevels, levelLabel, levelTitle } from '../indicators/pattern-level.js';
 import { getOrderRange, orderRangeView } from '../indicators/pattern-range.js';
-import { getTfSignal, isNewSignal, signalDepth, signalTfs, tfSignalView } from '../indicators/pattern-tf.js';
+import { getTfSignal, isNewSignal, kcNeedsHtf, signalDepth, signalTfs, tfSignalView } from '../indicators/pattern-tf.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
-import { loadMain } from '../net/loader.js';
+import { loadMain, loadMtf } from '../net/loader.js';
 import { currentPatternNews, syncPatternNews } from '../net/pattern-news.js';
 import { syncPatternNewsAi } from './pattern-news-ai.js';
 import { bindPatternPages, inspecting, inspectPattern, syncPatternPages } from './pattern-pages.js';
@@ -198,6 +198,21 @@ function renderLossPause(pack) {
   if (btn) btn.setAttribute('aria-pressed', String(!!state.patternLossPause));
 }
 
+// KC 档的两个开关：MACD 过滤、只顺 4 小时方向
+function renderKcSwitches(pack) {
+  const row = $('patKcRow');
+  const htfRow = $('patKcHtfRow');
+  if (!row || !htfRow) return;
+  row.hidden = htfRow.hidden = pack.mode !== 'kc';
+  if (row.hidden) return;
+  $('patKcHtf').textContent = state.patternKcHtf ? '只顺 4 小时\n信号约少一半' : '多空都做\n不等 4 小时方向';
+  $('patKcHtf').className = 'pat-cost ' + (state.patternKcHtf ? 'is-warn' : '');
+  $('btnPatternKcHtf').setAttribute('aria-pressed', String(!!state.patternKcHtf));
+  $('patKc').textContent = (state.patternKcMacd ? '已启用' : '已关闭') + '\n做多要求柱为正，做空为负';
+  $('patKc').className = 'pat-cost ' + (state.patternKcMacd ? '' : 'is-warn');
+  $('btnPatternKcMacd').setAttribute('aria-pressed', String(!!state.patternKcMacd));
+}
+
 // 「支压点位」：这里只列最近的一档，全部点位画在主图上
 function renderLevels(klines) {
   const el = $('patLevels');
@@ -269,6 +284,10 @@ function renderVerdict(mode, pack) {
     show('不适用 · 已启用连损暂停', 'is-muted', '离线回测按不暂停的规则计算。启用连损暂停后回测结论不适用，全部按仅观察显示。');
     return;
   }
+  if (pack.kcChanged && pack.kcChanged.length) {
+    show('不适用 · ' + pack.kcChanged.join('、'), 'is-muted', '离线回测按默认设置计算：启用 MACD 过滤、多空都做。改动后回测结论不适用，全部按仅观察显示。');
+    return;
+  }
   const v = patternValidationFor(state.mkt, state.tf, mode);
   if (!v) {
     show('未检验', 'is-muted', '该品种、周期、档位没有离线回测结果。运行 tools/pattern-backtest 后可生成。');
@@ -315,11 +334,12 @@ function renderPoints(pack, observe) {
   if (!el) return;
   const o = pack.active;
   const lv = o || pack.watch;
-  el.title = (pack.session ? pack.session.name + '时段，' : '') + '止损与止盈为 ATR 的倍数：' + (pack.multText || '--');
+  el.title = pack.mode === 'kc' ? pack.multText + '\n止盈取开单时的轨道位置，止损随收盘移动，只向盈利方向移'
+    : (pack.session ? pack.session.name + '时段，' : '') + '止损与止盈为 ATR 的倍数：' + (pack.multText || '--');
   const point = (title, value, cls = '') => '<div><dt>' + title + '</dt><dd class="' +
     (lv ? cls : 'no-price') + '">' + (lv ? px(value) : '—') + '</dd></div>';
   const html = point(o && !observe ? '入场' : '参考价', lv?.entry) +
-    point(o?.breakeven ? '保本止损' : '止损', lv?.sl, 'is-dn') +
+    point(o?.breakeven ? (pack.mode === 'kc' ? '移动止损' : '保本止损') : '止损', lv?.sl, 'is-dn') +
     point(o?.hitTp1 ? 'TP1 已达' : 'TP1', lv?.tp1, 'is-up') + point('TP2', lv?.tp2, 'is-up');
   if (el.innerHTML !== html) el.innerHTML = html;
 }
@@ -421,14 +441,16 @@ function renderSettings(pack, mode) {
   if (mode === 'classic' && panelAtrMult(state.tf) != null) changed.push('ATR ×' + panelAtrMult(state.tf));
   if (mode !== 'enhanced' && pack.cost && state.patternCostFree) changed.push('已放开成本限制');
   if (mode !== 'enhanced' && pack.lossPause && pack.lossPause.on) changed.push('已启用连损暂停');
+  if (pack.kcChanged) changed.push(...pack.kcChanged);
   btn.classList.toggle('is-custom', changed.length > 0);
   btn.title = mode === 'enhanced' ? '震荡区间和提示音'
-    : 'ATR 档位、成本限制、连损暂停和提示音' + (changed.length ? '\n当前改动：' + changed.join('、') : '');
+    : (mode === 'kc' ? 'MACD 过滤、4 小时方向和提示音' : 'ATR 档位、成本限制、连损暂停和提示音') + (changed.length ? '\n当前改动：' + changed.join('、') : '');
   const beep = $('btnPatternBeep');
   if (beep) beep.setAttribute('aria-pressed', String(!!state.patternBeep));
   renderAtrSlider(mode);
   renderCostLimit(pack);
   renderLossPause(pack);
+  renderKcSwitches(pack);
 }
 import { beepAlert } from '../trade/fast.js';
 import { drawChart } from '../view/chart.js';
@@ -567,6 +589,8 @@ export function bindPatternFloat() {
       state.patternMode = next;
       saveInd();
       if (syncFeeds) refreshPatternFeeds();
+      // 「只顺 4 小时」启用时补拉 4 小时线，到齐后自动重画
+      if (kcNeedsHtf()) loadMtf();
       recalcPatternPlan({ fetch: false });
     });
   });
@@ -632,6 +656,25 @@ export function bindPatternFloat() {
     pauseBtn.addEventListener('click', () => {
       state.patternLossPause = !state.patternLossPause;
       saveInd();
+      recalcPatternPlan({ fetch: false });
+    });
+  }
+
+  const kcBtn = $('btnPatternKcMacd');
+  if (kcBtn) {
+    kcBtn.addEventListener('click', () => {
+      state.patternKcMacd = !state.patternKcMacd;
+      saveInd();
+      recalcPatternPlan({ fetch: false });
+    });
+  }
+
+  const kcHtfBtn = $('btnPatternKcHtf');
+  if (kcHtfBtn) {
+    kcHtfBtn.addEventListener('click', () => {
+      state.patternKcHtf = !state.patternKcHtf;
+      saveInd();
+      if (kcNeedsHtf()) loadMtf();
       recalcPatternPlan({ fetch: false });
     });
   }

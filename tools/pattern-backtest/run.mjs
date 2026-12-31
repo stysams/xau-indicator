@@ -16,7 +16,7 @@ const MKTS = ['xau', 'eth', 'btc'];
 const TFS = ['1m', '3m', '5m', '15m'];
 // 1h 只有黄金有专属规则，也只有黄金默认拉取了足够长的 1h 历史
 const EXTRA_TFS = { xau: ['1h'] };
-const MODES = ['classic', 'safe', 'strict'];
+const MODES = ['classic', 'safe', 'strict', 'kc'];
 const LABEL = { pass: '通过', fail: '未通过', insufficient: '样本不足' };
 
 const write = process.argv.includes('--write');

@@ -3,7 +3,8 @@ import { pad2, px } from '../core/format.js';
 import { tzParts } from '../core/session.js';
 import { MTF_LIMIT, mkt, state } from '../state.js';
 import { NOW_TF_LABEL } from './pattern-now.js';
-import { computePatternPlan, liveOrder, normalizePatternMode, panelAtrMult } from './pattern.js';
+import { KC_HTF, KC_HTF_BARS } from './pattern-kc.js';
+import { computePatternPlan, kcHtfBars, kcKey, liveOrder, normalizePatternMode, panelAtrMult } from './pattern.js';
 import { patternObserveOnly } from './pattern-status.js';
 
 // 收盘确认后多久内算新信号：面板上高亮，1 分图上响一声
@@ -17,8 +18,14 @@ export function signalTfs() {
   return state.tf === '5m' ? h1 : [];
 }
 
-// 各周期要加载的根数。3 / 5 / 15 分取得和切到那张图时一样多，算出来的订单才对得上
+// KC 档启用「只顺 4 小时」时才要用 4 小时 EMA200 定方向
+export function kcNeedsHtf() {
+  return !!state.ind.pattern && state.patternMode === 'kc' && !!state.patternKcHtf;
+}
+
+// 各周期要加载的根数。3 / 5 / 15 分取得和切到那张图时一样多，算出来的订单才对得上；KC 档的 4 小时线要够 EMA200 用
 export function signalDepth(tf) {
+  if (tf === KC_HTF && kcNeedsHtf()) return KC_HTF_BARS;
   return tf !== '1h' && signalTfs().indexOf(tf) >= 0 ? Math.max(MTF_LIMIT, state.limit) : MTF_LIMIT;
 }
 
@@ -34,7 +41,7 @@ function planOn(tf, bars, ticker, now, mode, opts) {
 }
 
 // 不切图读取某个大周期的计划，用推送维护的 K 线计算，设置与切到那张图时相同；没有 1h 规则的品种 1h 返回 null。
-// 仅适用于黄金一分钟的档位，大周期对照采用经典档。
+// 仅适用于黄金一分钟的档位，大周期对照采用经典档；KC 档各周期都能算，对照也用 KC。
 export function getTfSignal(tf, ticker) {
   const h1 = tf === '1h';
   if (h1 && !mkt().patternH1) return null;
@@ -51,12 +58,13 @@ export function getTfSignal(tf, ticker) {
   const closed = !!last && now >= last.t * 1000 + tfSpanMs(tf);
   const atrMult = mode === 'classic' ? panelAtrMult(tf) : null;
   const costFree = !h1 && !!state.patternCostFree;
+  const htf = mode === 'kc' ? kcHtfBars() : null;
   const key = [state.mkt, mode, bars.length, bars.length && bars[0].t, last && last.t, last && last.h, last && last.l, last && last.c, closed,
-    dLast ? daily.length + '@' + dLast.t : '', live, atrMult, costFree].join(':');
+    dLast ? daily.length + '@' + dLast.t : '', live, atrMult, costFree, htf ? kcKey(htf) : ''].join(':');
   const hit = state._tfSignal[tf];
   if (hit && hit.key === key) return hit.pack;
-  const pack = planOn(tf, bars, ticker, now, mode, { daily: daily, costFree: costFree, atrMult: atrMult });
-  pack.observeOnly = patternObserveOnly(state.mkt, tf, mode) || pack.overCost > 0 || atrMult != null;
+  const pack = planOn(tf, bars, ticker, now, mode, { daily: daily, costFree: costFree, atrMult: atrMult, htf: htf, kcMacd: state.patternKcMacd, kcHtf: state.patternKcHtf });
+  pack.observeOnly = patternObserveOnly(state.mkt, tf, mode) || pack.overCost > 0 || atrMult != null || !!(pack.kcChanged && pack.kcChanged.length);
   pack.liveActive = closed ? pack.active : liveOrder(pack.active, last, live);
   state._tfSignal[tf] = { key: key, pack: pack };
   return pack;
