@@ -25,13 +25,14 @@ import { loadMain, loadMtf, mainNeedsFetch, syncTicker } from './net/loader.js';
 import { barsForChart, parseKlines, parseStreamName, parseTicker } from './net/rest.js';
 import { loadUsidx, markStaleUsidx, syncPatternFeeds, usidxDue } from './net/usidx.js';
 import { checkWsAlive, connectWs, expireBook, startPing, stopPing } from './net/ws.js';
+import { resetRestRoutes } from './net/rest.js';
 import { bindApiSource } from './net/source.js';
-import { $, FAST_LIMIT, H, LIVE_ANCHOR, PAD, W, mkt, state } from './state.js';
+import { $, FAST_LIMIT, H, PAD, W, liveAnchor, mkt, state } from './state.js';
 import { evalFastSetup, fastNeeded, loadFast, refresh10sTail, spreadTooWide, stepFastTrade } from './trade/fast.js';
 import { bindSimUi, loadSim, renderSimLiveBtn, simLastPrice, tickSimTrade } from './trade/sim.js';
 import { bindAiPanel, clearAiLevelsFromChart, drawAiLevelsOnChart, loadAiState, renderAiPanel } from './ui/ai-panel.js';
 import { bindBiasPane } from './ui/bias-pane.js';
-import { applyColor, endDrag, setChartMagnify, stepChartMagnify, switchMarket, syncMarketChrome, zoomAt } from './ui/chrome.js';
+import { applyColor, bindTheme, endDrag, setChartMagnify, stepChartMagnify, switchMarket, syncMarketChrome, zoomAt } from './ui/chrome.js';
 import { bindFacDrag, bindFacMenu, buildFacMenu, closeFacMenu, loadFac, refreshAfterFac, syncFacButtons } from './ui/factor-menu.js';
 import { bindFastFloat, loadFastPos } from './ui/fast-float.js';
 import { bindPatternFloat, loadPatternPos, renderPatternPanel } from './ui/pattern-float.js';
@@ -42,6 +43,9 @@ import { IND_KEYS, applyBollCssVars, closeBollStyleMenu, closeIndMenu, defaultBo
 import { normalizeFibMode } from './indicators/fib.js';
 import { averageLineId, normalizeAverageLines } from './indicators/moving-average.js';
 import { bindLayoutPreset, closeLayoutMenu } from './ui/layout-preset.js';
+import { bindMiniWindow } from './ui/mini-window.js';
+import { bindChartTouch, touchBusy } from './ui/chart-touch.js';
+import { bindTopMenu } from './ui/top-menu.js';
 import { bindSessRail, tickSess } from './ui/session-rail.js';
 import { drawChart, hideCrosshair, positionUsidxResizer, showTip, wrap } from './view/chart.js';
 import { normalizeUsidxPaneHeight } from './view/osc.js';
@@ -70,6 +74,11 @@ const indicatorSettingsBody = $('indicatorSettingsBody');
 
 function positionIndicatorSettings() {
   if (!indicatorSettingsBtn || !indicatorSettingsBody || !indicatorSettingsBody.matches(':popover-open')) return;
+  // 窄屏由样式固定成底部面板
+  if (window.matchMedia('(max-width: 768px)').matches) {
+    indicatorSettingsBody.style.left = indicatorSettingsBody.style.top = '';
+    return;
+  }
   const gap = 6;
   const edge = 10;
   const anchor = indicatorSettingsBtn.getBoundingClientRect();
@@ -447,11 +456,12 @@ applyColor(document.documentElement.getAttribute('data-color') === 'cn' ? 'cn' :
 document.querySelectorAll('button[data-color]').forEach((b) => {
   b.addEventListener('click', () => applyColor(b.dataset.color));
 });
+bindTheme();
 document.querySelectorAll('[data-mkt]').forEach((b) => {
   b.addEventListener('click', () => switchMarket(b.dataset.mkt));
 });
 
-$('btnRefresh').addEventListener('click', () => { loadMain(true); loadMtf(true); if (fastNeeded()) loadFast(); });
+$('btnRefresh').addEventListener('click', () => { resetRestRoutes(); loadMain(true); loadMtf(true); if (fastNeeded()) loadFast(); });
 $('btnPause').addEventListener('click', () => {
   state.paused = !state.paused;
   $('btnPause').setAttribute('aria-pressed', String(state.paused));
@@ -563,7 +573,7 @@ wrap.addEventListener('dblclick', (e) => {
 });
 
 wrap.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || touchBusy()) return;
   e.preventDefault();
   const view = chartSlice(barsForChart());
   const scale = state.chartScale;
@@ -577,12 +587,14 @@ wrap.addEventListener('pointerdown', (e) => {
     priceSpan: scale && Number.isFinite(scale.hi - scale.lo) ? scale.hi - scale.lo : 0,
     plotSpan: scale ? Math.max(1, (scale.plotBottom || 0) - (scale.plotTop || 0)) : 0,
     id: e.pointerId,
+    touch: e.pointerType === 'touch' && window.matchMedia('(max-width: 768px)').matches,
     moved: false,
   };
   try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
 });
 
 function moveChartDrag(e) {
+  if (touchBusy()) return;
   if (state.drag && e.pointerId !== state.drag.id) return;
   state.pointer = { clientX: e.clientX, clientY: e.clientY };
   if (state.drag) {
@@ -598,7 +610,8 @@ function moveChartDrag(e) {
     const plotW = W - PAD.l - PAD.r;
     const dxBars = (dx / box.width * W) / plotW * state.drag.count;
     const plotPx = state.drag.plotSpan / H * box.height;
-    state.priceOffset = priceOffsetForDrag(state.drag.priceOffset, dy, plotPx, state.drag.priceSpan);
+    // 触屏上下滑动留给页面滚动，只左右平移时间
+    if (!state.drag.touch) state.priceOffset = priceOffsetForDrag(state.drag.priceOffset, dy, plotPx, state.drag.priceSpan);
     applyView(state.drag.count, state.drag.end - dxBars, state.drag.n);
     drawChart(barsForChart(), state.ticker, -1);
     updateZoomLabel();
@@ -644,12 +657,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '+' || e.key === '=') {
     const box = $('chart').getBoundingClientRect();
     const plot = (W - PAD.l - PAD.r) / W;
-    zoomAt(box.left + box.width * (PAD.l / W + LIVE_ANCHOR * plot), 0.85);
+    zoomAt(box.left + box.width * (PAD.l / W + liveAnchor() * plot), 0.85);
   }
   if (e.key === '-' || e.key === '_') {
     const box = $('chart').getBoundingClientRect();
     const plot = (W - PAD.l - PAD.r) / W;
-    zoomAt(box.left + box.width * (PAD.l / W + LIVE_ANCHOR * plot), 1.18);
+    zoomAt(box.left + box.width * (PAD.l / W + liveAnchor() * plot), 1.18);
   }
   if (e.key === '0' && !e.ctrlKey && !e.metaKey) {
     resetZoom();
@@ -663,6 +676,13 @@ if (location.protocol === 'file:') {
 }
 
 bindSimUi();
+
+bindTopMenu();
+bindChartTouch();
+bindMiniWindow();
+$('btnPosPattern').addEventListener('click', () => {
+  document.querySelector('[data-ind="pattern"]').click();
+});
 
 bindBiasPane();
 bindFacMenu();
@@ -834,7 +854,8 @@ window.__goldTest = {
   },
   factorOn: (k) => factorOn(k),
   rsiSeries: (closes, period) => rsiSeries(closes, period),
-  oscLayout: () => oscLayout(),
+  // 布局规则按固定的参考高度检查，不受窗口大小影响
+  oscLayout: () => oscLayout(400),
   usidx: () => ({ ticker: state.usidxTicker, bars: state.usidxBars }),
   setInd: (k, on) => {
     if (k === '*') {

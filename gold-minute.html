@@ -1,14 +1,19 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-color="us">
+<html lang="zh-CN" data-color="us" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
 <meta name="xau-indicator" content="1">
 <title>分钟台 · XAUUSD</title>
 <script>
 try {
   var savedColor = localStorage.getItem('gold-minute-color');
   if (savedColor === 'cn' || savedColor === 'us') document.documentElement.setAttribute('data-color', savedColor);
+  // 首次绘制前定好白天或黑夜，避免闪白；没选过时跟随系统
+  var savedTheme = localStorage.getItem('gold-minute-theme');
+  if (savedTheme !== 'dark' && savedTheme !== 'light') savedTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', savedTheme);
 } catch (e) {}
 </script>
 <link rel="stylesheet" href="src/style.css">
@@ -34,16 +39,20 @@ try {
         <button type="button" data-mkt="eth" aria-pressed="false" title="Gate USDT 永续 ETH_USDT">ETH</button>
         <button type="button" data-mkt="btc" aria-pressed="false" title="Gate USDT 永续 BTC_USDT">BTC</button>
       </div>
-      <span class="chip" id="sessChip"><i class="live" id="liveDot"></i><span id="sessText">连接中</span></span>
-      <div class="top-actions">
+      <span class="chip" id="sessChip"><i class="live" id="liveDot"></i><span id="sessText">连接中</span><span class="sess-live" id="sessLive"></span></span>
+      <button type="button" class="btn ai-top-btn" id="btnAi" aria-pressed="false" aria-controls="aiPanel" title="结合新闻与 1 分、5 分、15 分 K 线，分析趋势、支撑压力和多空转折">AI 分析<span class="ai-live-dot" id="aiLiveDot" hidden></span></button>
+      <button type="button" class="btn top-more" id="btnTopMore" aria-expanded="false" aria-controls="topActions" aria-label="更多功能" title="更多功能">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <div class="top-actions" id="topActions">
         <label class="api-source" for="apiSource">K线域名
-          <select id="apiSource" class="btn" title="切换后重新加载历史K线和REST报价，仅在当前浏览器保存；实时推送域名不变">
-            <option value="default">服务默认</option>
-            <option value="api.gateio.ws">api.gateio.ws</option>
+          <select id="apiSource" class="btn" title="所选域名优先使用，连不上时自动换其它线路。切换后立即重新加载，只在当前浏览器保存；实时推送域名不变">
+            <option value="default">自动选择</option>
+            <option value="api.gateio.ws">api.gateio.ws（主站）</option>
+            <option value="fx-api.gateio.ws">fx-api.gateio.ws（仅 ETH / BTC）</option>
             <option value="www.gatenode.cash">www.gatenode.cash（备用）</option>
           </select>
         </label>
-        <button type="button" class="btn ai-top-btn" id="btnAi" aria-pressed="false" aria-controls="aiPanel" title="结合新闻与 1 分、5 分、15 分 K 线，分析趋势、支撑压力和多空转折">AI 分析<span class="ai-live-dot" id="aiLiveDot" hidden></span></button>
         <button type="button" class="btn" id="btnResearch" data-open-research aria-haspopup="dialog" aria-controls="research" title="打开黄金一分钟策略研究">策略研究</button>
         <button type="button" class="btn" id="btnSim" aria-haspopup="dialog" aria-expanded="false" title="纸面模拟交易，只记在本机">模拟交易<span class="sim-live" id="simLive" hidden></span></button>
         <button type="button" class="btn" id="btnSess" aria-pressed="true" title="显示或隐藏各交易所开盘时间">开盘时间</button>
@@ -59,6 +68,10 @@ try {
             <button type="button" role="menuitem" id="btnLayoutSave" title="把当前指标与面板状态存为「我的布局」">保存当前</button>
           </div>
         </div>
+        <button type="button" class="btn theme-btn" id="btnTheme">
+          <svg class="ico-moon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+          <svg class="ico-sun" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="3.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
         <div class="seg" role="group" aria-label="涨跌配色">
           <button type="button" data-color="cn" aria-pressed="false" title="A股习惯，上涨为红、下跌为绿">红涨绿跌</button>
           <button type="button" data-color="us" aria-pressed="true" title="国际习惯，上涨为绿、下跌为红">红跌绿涨</button>
@@ -69,7 +82,7 @@ try {
       </div>
     </header>
 
-    <div class="banner" id="banner" role="status"></div>
+    <div class="banner" id="banner"><span id="bannerText" role="status"></span><button type="button" class="btn" id="btnSwitchSource" hidden>切换域名</button></div>
 
     <section class="quote-bar" aria-label="关键报价与多周期">
       <div class="qb-stats">
@@ -148,21 +161,14 @@ try {
       </aside>
 
       <main class="card chart-card" id="main">
-        <section class="mobile-signal-strip" id="mobileSignalStrip" aria-label="重点信号">
-          <div class="mobile-signal-copy">
-            <span class="lab">重点信号</span>
-            <b id="mobileBiasDir">读取中</b>
-            <span id="mobileBiasAgree">等待行情</span>
+        <section class="pos-card" id="posCard" aria-label="当前信号与点位">
+          <div class="pos-top">
+            <b class="pos-head" id="posHead">读取中</b>
+            <span class="pos-sub" id="posSub">等待行情</span>
+            <span class="pos-pnl num" id="posPnl"></span>
+            <button type="button" class="btn" id="btnPosPattern" hidden title="打开形态开单，显示入场、止损和止盈点位">看点位</button>
           </div>
-          <div class="mobile-fast-state">
-            <span class="lab">开单</span>
-            <b id="mobileFastState">未启用</b>
-          </div>
-          <div class="mobile-fast-levels" aria-label="开单价格">
-            <span><i>入场</i><b class="num" id="mobileFastEntry">--</b></span>
-            <span><i>止盈</i><b class="num" id="mobileFastTp">--</b></span>
-            <span><i>止损</i><b class="num" id="mobileFastSl">--</b></span>
-          </div>
+          <dl class="pos-cells" id="posCells"></dl>
         </section>
         <div class="toolbar chart-primary-toolbar">
           <span class="lab">周期</span>
@@ -184,6 +190,8 @@ try {
           <span class="xau-usidx-factor-info" id="xauUsidxFactorInfo" hidden></span>
           <span class="toolbar-end">
             <span class="lab num" id="zoomLab">全部</span>
+            <span class="touch-hint">单指平移 · 双指缩放 · 长按看价</span>
+            <button type="button" class="btn mini-btn" data-mini aria-pressed="false" title="用小窗显示行情与点位，切到其它应用也能看"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="9.6" width="5.4" height="4.2" rx="1" fill="currentColor"/></svg><span>浮窗</span></button>
             <button type="button" class="btn" id="btnZoomReset" disabled>复位</button>
           </span>
         </div>
@@ -306,7 +314,7 @@ try {
               <label class="boll-swatch" title="1σ 线条颜色">
                 <span class="boll-swatch-k">线</span>
                 <span class="boll-swatch-face">
-                  <input type="color" data-boll-color="line" value="#4a8f8d" aria-label="1σ 线条颜色">
+                  <input type="color" data-boll-color="line" value="#c9a35c" aria-label="1σ 线条颜色">
                   <i data-boll-swatch="line"></i>
                 </span>
               </label>
@@ -314,7 +322,7 @@ try {
                 <button type="button" class="boll-fill-tog" data-boll-fill-tog="1" aria-pressed="false" title="开关 1σ 背景" aria-label="开关 1σ 背景">底</button>
                 <label class="boll-swatch" title="1σ 背景颜色">
                   <span class="boll-swatch-face">
-                    <input type="color" data-boll-color="fill" value="#4a8f8d" aria-label="1σ 背景颜色">
+                    <input type="color" data-boll-color="fill" value="#c9a35c" aria-label="1σ 背景颜色">
                     <i data-boll-swatch="fill"></i>
                   </span>
                 </label>
@@ -329,7 +337,7 @@ try {
               <label class="boll-swatch" title="主轨线条颜色">
                 <span class="boll-swatch-k">线</span>
                 <span class="boll-swatch-face">
-                  <input type="color" data-boll-color="line" value="#176c6b" aria-label="主轨线条颜色">
+                  <input type="color" data-boll-color="line" value="#d3902f" aria-label="主轨线条颜色">
                   <i data-boll-swatch="line"></i>
                 </span>
               </label>
@@ -337,7 +345,7 @@ try {
                 <button type="button" class="boll-fill-tog" data-boll-fill-tog="2" aria-pressed="true" title="开关主轨背景" aria-label="开关主轨背景">底</button>
                 <label class="boll-swatch" title="主轨背景颜色">
                   <span class="boll-swatch-face">
-                    <input type="color" data-boll-color="fill" value="#176c6b" aria-label="主轨背景颜色">
+                    <input type="color" data-boll-color="fill" value="#d3902f" aria-label="主轨背景颜色">
                     <i data-boll-swatch="fill"></i>
                   </span>
                 </label>
@@ -352,7 +360,7 @@ try {
               <label class="boll-swatch" title="3σ 线条颜色">
                 <span class="boll-swatch-k">线</span>
                 <span class="boll-swatch-face">
-                  <input type="color" data-boll-color="line" value="#6b7d7c" aria-label="3σ 线条颜色">
+                  <input type="color" data-boll-color="line" value="#8a8fa0" aria-label="3σ 线条颜色">
                   <i data-boll-swatch="line"></i>
                 </span>
               </label>
@@ -360,7 +368,7 @@ try {
                 <button type="button" class="boll-fill-tog" data-boll-fill-tog="3" aria-pressed="false" title="开关 3σ 背景" aria-label="开关 3σ 背景">底</button>
                 <label class="boll-swatch" title="3σ 背景颜色">
                   <span class="boll-swatch-face">
-                    <input type="color" data-boll-color="fill" value="#6b7d7c" aria-label="3σ 背景颜色">
+                    <input type="color" data-boll-color="fill" value="#8a8fa0" aria-label="3σ 背景颜色">
                     <i data-boll-swatch="fill"></i>
                   </span>
                 </label>
@@ -476,6 +484,7 @@ try {
         <div class="stack-line" id="stackBar" hidden></div>
           </div>
         </div>
+        <div class="chart-legend num" id="chartLegend" aria-label="指标读数" hidden></div>
         <div class="chart-wrap" id="chartWrap">
           <div class="chart-stage" id="chartStage">
             <svg id="chart" viewBox="0 0 960 400" preserveAspectRatio="none" role="img" aria-label="分钟 K 线，滚轮调整可见根数，左侧按钮调整蜡烛高度，左键拖动平移时间与价格视窗"></svg>
@@ -627,6 +636,9 @@ try {
           <button type="button" data-pattern-mode="xaudz" aria-pressed="false" title="xaudz 增强版（仅适用于 XAUUSD 1 分钟）：EMA100 斜率与强实体确认 + 持仓不因同向重触发中断 + TP1 移动保本">xaudz</button>
           <button type="button" data-pattern-mode="kc" aria-pressed="false" title="KC 高级趋势战法：双肯特纳通道（EMA50，内轨 2.75 / 外轨 3.75 倍波幅）。触及外轨后收盘站回内轨时进场，默认多空都做，「设置」里可改为只顺 4 小时 EMA200。止损在外轨，收盘过中轨后移到中轨；TP1、TP2 为对侧内轨、外轨。黄金 1 分使用专用规则：触轨后 10 根内收回都算，止损放到触轨极值外，点差占比过高的单不开。黄金 1 / 3 / 5 / 15 分未通过回测检验，1 小时样本不足，均仅供观察">KC 趋势</button>
           <button type="button" data-pattern-mode="enhanced" aria-pressed="false" title="仅供黄金一分钟图实验观察。经典形态须符合已收盘的十五分钟趋势，同时检查美元指数和经济日历。往返成本只作显示，不限制信号。">多周期增强</button>
+          <button type="button" data-pattern-mode="zb1" aria-pressed="false" title="由 TradingHero 指标移植（zhibiao1）：EMA20 中轨，2 倍 ATR(10) 上下轨。穿中轨确认后开仓，同一波内再出信号为加仓，反穿中轨平仓；横盘时不开仓，三轨同步突破除外。没有止损和止盈，仅供观察">指标1</button>
+          <button type="button" data-pattern-mode="zb2" aria-pressed="false" title="由 TradingHero 指标移植（zhibiao2）：EMA20 中轨，2 倍 ATR(10) 上下轨。穿中轨确认后开仓，同一波内再出信号为加仓，反穿中轨平仓；横盘或震荡时一律不开仓。没有止损和止盈，仅供观察">指标2</button>
+          <button type="button" data-pattern-mode="zb3" aria-pressed="false" title="由 TradingHero 指标移植（zhibiao3）：EMA20 中轨，2.5 倍 ATR(14) 上下轨。穿中轨时开仓，从轨外收回时平仓，或随反向开仓信号离场，突破前 10 根高低点时加仓。没有止损和止盈，仅供观察">指标3</button>
         </div>
         <div class="pat-tabs" role="tablist" aria-label="交易面板">
           <button type="button" id="btnPatternSignal" role="tab" aria-selected="true" aria-controls="patSignalPage">总览</button>
@@ -789,7 +801,7 @@ try {
             <div class="pat-row">
               <div class="pat-key">提示音</div>
               <div class="pat-val pat-log-bar">
-                <span class="pat-cost">1 分图上，大周期<br>出新信号时响一声</span>
+                <span class="pat-cost">大周期出新信号、<br>反向形态时响一声</span>
                 <button type="button" class="pat-btn" id="btnPatternBeep" aria-pressed="true" title="信号在 K 线收盘确认时响。打开页面、换档位或改设置后已有的信号不响。浏览器要求先在页面上点过一次才能出声">启用</button>
               </div>
             </div>
@@ -827,6 +839,18 @@ try {
       </p>
     </details>
   </div>
+
+  <button type="button" class="mini-fab" data-mini aria-pressed="false" title="用小窗显示行情与点位，切到其它应用也能看"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="10" y="9.6" width="5.4" height="4.2" rx="1" fill="currentColor"/></svg><span>浮窗</span></button>
+
+  <div class="mini-page" id="miniPage" role="group" aria-label="行情小窗" hidden>
+    <div class="mini-page-head">
+      <span id="miniNote"></span>
+      <button type="button" id="btnMiniClose" aria-label="关闭小窗">×</button>
+    </div>
+    <div class="mini-page-body" id="miniPageBody"></div>
+    <span class="mini-grip" id="miniGrip" aria-hidden="true"></span>
+  </div>
+  <div class="mini-stage" id="miniStage" aria-hidden="true"></div>
 
   <dialog class="research" id="research" aria-labelledby="researchTitle">
     <header class="rs-head" id="rsHead">

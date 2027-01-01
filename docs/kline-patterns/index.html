@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K 线形态与市场结构图解</title>
+<meta name="claude:search" content="一份中文的 K 线形态与市场结构图解教程。页面用 SVG 图例依次讲解单根 K 线、双根与三根组合（锤子线、吞没、早晨之星等）、趋势结构（HH/HL、BOS、CHoCH、支撑阻力互换）和经典图表形态（双顶双底、头肩、三角形、旗形、楔形），最后给出三步读图法。也可称为蜡烛图入门、价格行为速查表。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;900&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* 布局思路：一本交易手册。左对齐单栏正文，图例卡片按网格排开；颜色只表达涨跌与重点。 */
+:root{
+  --paper:#eef1f4; --card:#ffffff; --ink:#18222d; --muted:#5d6b79; --rule:#d3dae1;
+  --up:#cf3f35; --down:#13896a; --accent:#2b4fd8;
+  --display:"Noto Serif SC","Songti SC","SimSun",serif;
+  --body:"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Noto Sans SC",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#11161c; --card:#1a222b; --ink:#e6ecf2; --muted:#94a3b3; --rule:#2c3844;
+    --up:#f0675c; --down:#34c79a; --accent:#8aa2ff; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#11161c; --card:#1a222b; --ink:#e6ecf2; --muted:#94a3b3; --rule:#2c3844;
+  --up:#f0675c; --down:#34c79a; --accent:#8aa2ff; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.75}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header.top{padding:48px 0 20px}
+h1{font-family:var(--display);font-weight:900;font-size:clamp(30px,5vw,46px);line-height:1.2;margin:0 0 12px;text-wrap:balance}
+h2{font-family:var(--display);font-weight:900;font-size:26px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+h3{font-size:16px;margin:0;font-weight:700}
+p{margin:0}
+.lead{max-width:38em;color:var(--muted);font-size:17px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:18px;font-size:14px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:12px;height:12px;border-radius:2px;display:inline-block}
+nav{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--rule)}
+nav .wrap{display:flex;gap:4px 18px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px;font-size:14px}
+nav a{color:var(--muted);text-decoration:none;white-space:nowrap}
+nav a:hover,nav a:focus-visible{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
+section{padding:44px 0 8px;scroll-margin-top:48px}
+.no{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.08em}
+.intro{max-width:40em;color:var(--muted);margin-bottom:22px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+.grid.wide{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.card svg{width:100%;height:auto;display:block;border-bottom:1px solid var(--rule);padding-bottom:8px}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.en{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.tag{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap;line-height:1.6}
+.tag.bull{color:var(--up)} .tag.bear{color:var(--down)} .tag.cont{color:var(--accent)} .tag.neutral{color:var(--muted)}
+.card p{font-size:14px;line-height:1.65}
+.card p b{font-weight:700}
+.card p.m{color:var(--muted)}
+/* SVG */
+svg .up rect{fill:var(--up)} svg .up line{stroke:var(--up)}
+svg .dn rect{fill:var(--down)} svg .dn line{stroke:var(--down)}
+svg .up line, svg .dn line{stroke-width:1.6}
+svg .ctx{opacity:.32}
+svg .lv{stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+svg .tl{stroke:var(--muted);stroke-width:1.2;stroke-dasharray:5 4}
+svg .lt{fill:var(--muted);font-size:11px;font-family:var(--body)}
+svg .mk{fill:var(--ink);font-size:11.5px;font-weight:700;font-family:var(--body)}
+svg .pp{fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+svg .pa{fill:none;stroke:var(--accent);stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round}
+svg .dot{fill:var(--card);stroke:var(--ink);stroke-width:1.6}
+svg .an{fill:var(--ink);font-size:13px;font-family:var(--body)}
+svg .an2{fill:var(--muted);font-size:12px;font-family:var(--body)}
+svg .ptr{stroke:var(--muted);stroke-width:1}
+.anatomy{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:center;background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:20px}
+.anatomy svg{width:100%;height:auto;display:block}
+.reads{display:flex;flex-direction:column;gap:14px;margin:0;padding:0;list-style:none}
+.reads li{padding-left:14px;border-left:3px solid var(--accent);font-size:15px}
+.reads b{display:block}
+.reads span{color:var(--muted)}
+.example{background:var(--card);border:1px solid var(--rule);border-radius:6px;padding:20px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px;align-items:center}
+.example .fig{overflow-x:auto}
+.example svg{width:100%;min-width:460px;height:auto;display:block}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px;counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:28px 1fr;gap:10px;font-size:15px}
+.steps li::before{content:counter(s);font-family:var(--mono);width:26px;height:26px;border-radius:50%;border:1.5px solid var(--accent);color:var(--accent);display:grid;place-items:center;font-size:13px;margin-top:2px}
+.steps span{color:var(--muted);display:block}
+.pit{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));margin-top:16px}
+.pit div{border-top:3px solid var(--muted);background:var(--card);padding:12px 14px;border-radius:0 0 6px 6px;font-size:14px}
+.pit b{display:block;font-size:15px}
+.pit span{color:var(--muted)}
+footer{padding:36px 0 56px;color:var(--muted);font-size:13px;max-width:44em}
+@media (max-width:720px){.anatomy,.example{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>K 线形态与市场结构图解</h1>
+    <p class="lead">从一根 K 线读到整段走势。先认识单根，再看组合，最后把它们放进趋势结构里使用。</p>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--up)"></i>阳线：收盘高于开盘</span>
+      <span><i class="sw" style="background:var(--down)"></i>阴线：收盘低于开盘</span>
+      <span><i class="sw" style="background:var(--ink);opacity:.32"></i>浅色：形态出现前的走势</span>
+      <span>本页按国内惯例红涨绿跌，TradingView 等国际软件默认颜色相反</span>
+    </div>
+  </header>
+</div>
+
+<nav aria-label="章节"><div class="wrap">
+  <a href="#basics">01 一根 K 线</a><a href="#single">02 单根形态</a><a href="#double">03 双根组合</a><a href="#triple">04 多根组合</a><a href="#structure">05 市场结构</a><a href="#chart">06 图表形态</a><a href="#method">07 三步读图</a>
+</div></nav>
+
+<div class="wrap">
+
+<section id="basics">
+  <div class="no">01</div>
+  <h2>一根 K 线在说什么</h2>
+  <p class="intro">一根 K 线记录一段时间内的四个价格：开盘、最高、最低、收盘。它画出的是这段时间里多空双方交手的结果。</p>
+  <div class="anatomy">
+    <svg viewBox="0 0 460 260" role="img" aria-label="阳线与阴线的构成：上影线、实体、下影线，以及开盘、收盘、最高、最低四个价格">
+      <g class="up"><line x1="120" y1="30" x2="120" y2="230"/><rect x="98" y="80" width="44" height="100" rx="2"/></g>
+      <g class="dn"><line x1="340" y1="30" x2="340" y2="230"/><rect x="318" y="80" width="44" height="100" rx="2"/></g>
+      <text class="an" x="120" y="252" text-anchor="middle">阳线</text>
+      <text class="an" x="340" y="252" text-anchor="middle">阴线</text>
+      <g class="ptr">
+        <line x1="126" y1="30" x2="176" y2="30"/><line x1="146" y1="80" x2="176" y2="80"/><line x1="146" y1="180" x2="176" y2="180"/><line x1="126" y1="230" x2="176" y2="230"/>
+        <line x1="346" y1="30" x2="396" y2="30"/><line x1="366" y1="80" x2="396" y2="80"/><line x1="366" y1="180" x2="396" y2="180"/><line x1="346" y1="230" x2="396" y2="230"/>
+        <line x1="114" y1="55" x2="70" y2="55"/><line x1="94" y1="130" x2="70" y2="130"/><line x1="114" y1="205" x2="70" y2="205"/>
+      </g>
+      <text class="an" x="180" y="34">最高价</text><text class="an" x="180" y="84">收盘价</text><text class="an" x="180" y="184">开盘价</text><text class="an" x="180" y="234">最低价</text>
+      <text class="an" x="400" y="34">最高价</text><text class="an" x="400" y="84">开盘价</text><text class="an" x="400" y="184">收盘价</text><text class="an" x="400" y="234">最低价</text>
+      <text class="an2" x="66" y="59" text-anchor="end">上影线</text><text class="an2" x="66" y="134" text-anchor="end">实体</text><text class="an2" x="66" y="209" text-anchor="end">下影线</text>
+    </svg>
+    <ul class="reads">
+      <li><b>实体：谁赢了，赢多少</b><span>实体越长，这段时间内一方的优势越明显。实体很小，说明双方打平。</span></li>
+      <li><b>影线：被拒绝的价格</b><span>长上影表示价格冲高后被卖回来，长下影表示下探后被买回来。影线越长，拒绝越强。</span></li>
+      <li><b>收盘位置：最后的态度</b><span>收在全根最高处附近偏多，收在最低处附近偏空。收盘价比盘中高低点更重要。</span></li>
+    </ul>
+  </div>
+</section>
+
+<section id="single">
+  <div class="no">02</div>
+  <h2>单根形态</h2>
+  <p class="intro">单根 K 线只是一个线索。同样的形状出现在不同位置，含义完全不同，所以后四种都标出了它之前的走势。</p>
+  <div class="grid" id="g-single"></div>
+</section>
+
+<section id="double">
+  <div class="no">03</div>
+  <h2>双根组合</h2>
+  <p class="intro">两根 K 线放在一起，能看到力量的交接：前一根代表原来的一方，后一根代表接手的一方。</p>
+  <div class="grid" id="g-double"></div>
+</section>
+
+<section id="triple">
+  <div class="no">04</div>
+  <h2>三根及多根组合</h2>
+  <p class="intro">根数越多，讲述的过程越完整，信号通常也更可靠，但出现得更少、入场位置也更晚。</p>
+  <div class="grid" id="g-triple"></div>
+</section>
+
+<section id="structure">
+  <div class="no">05</div>
+  <h2>市场结构</h2>
+  <p class="intro">把 K 线缩小，走势就是一连串波段高点和低点。结构回答最重要的问题：现在谁在主导。HH 是更高的高点，HL 是更高的低点，LH 是更低的高点，LL 是更低的低点。</p>
+  <div class="grid wide" id="g-structure"></div>
+</section>
+
+<section id="chart">
+  <div class="no">06</div>
+  <h2>经典图表形态</h2>
+  <p class="intro">几十根 K 线组成的形状。蓝色线段是形态确认的那一段：在它出现之前，形态都还没有完成。</p>
+  <div class="grid wide" id="g-chart"></div>
+</section>
+
+<section id="method">
+  <div class="no">07</div>
+  <h2>三步读图法</h2>
+  <p class="intro">形态只有放在对的结构和对的位置才有意义。顺序固定：先结构，再位置，最后才是 K 线信号。</p>
+  <div class="example">
+    <div class="fig" id="g-example"></div>
+    <ol class="steps">
+      <li><div><b>结构：方向是什么</b><span>高点和低点都在抬高，属于上升趋势，只考虑做多。</span></div></li>
+      <li><div><b>位置：在哪里等</b><span>价格突破前高后回落，回踩到原来的阻力位。阻力突破后常变成支撑。</span></div></li>
+      <li><div><b>信号：K 线是否确认</b><span>支撑位出现看涨吞没，买方重新接手。止损放在信号 K 线低点下方，位置被跌破就说明判断错了。</span></div></li>
+    </ol>
+  </div>
+  <div class="pit">
+    <div><b>只看形状，不看位置</b><span>震荡区间中间的锤子线没有意义。同一个形态，在关键位上才值得关注。</span></div>
+    <div><b>K 线没收盘就进场</b><span>形态以收盘为准。收盘前的“锤子线”可能在最后一分钟变成大阴线。</span></div>
+    <div><b>逆着大级别做反转</b><span>小级别的反转形态在大级别趋势面前多数只是一次回调。</span></div>
+    <div><b>把形态当成保证</b><span>形态只是略微改变概率。没有止损和盈亏比，再准的形态也会亏钱。</span></div>
+  </div>
+</section>
+
+<footer>
+  本页用于学习 K 线和价格结构的基本概念，图例为示意图，不是真实行情，也不构成任何投资建议。单独使用形态的统计优势通常很小，请先用历史数据检验再决定是否采用。
+</footer>
+</div>
+
+<script>
+function candles(cs,o){
+  o=o||{};
+  var W=o.w||230,H=o.h||150,px=12,py=o.py||16,k=o.k||0,mn=Infinity,mx=-Infinity;
+  cs.forEach(function(c){mn=Math.min(mn,c[2]);mx=Math.max(mx,c[1]);});
+  var y=function(v){return py+(mx-v)/(mx-mn)*(H-2*py);};
+  var step=Math.min((W-2*px)/cs.length,o.step||30),bw=step*0.58,x0=o.x0!=null?o.x0:(W-step*cs.length)/2;
+  var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+(o.alt||'')+'">';
+  (o.hl||[]).forEach(function(h){
+    var xa=x0+step*h.from,xb=x0+step*(h.to+1);
+    s+='<line class="lv" x1="'+xa+'" y1="'+y(h.v)+'" x2="'+xb+'" y2="'+y(h.v)+'"/>';
+    s+='<text class="lt" x="'+xb+'" y="'+(y(h.v)-5)+'" text-anchor="end">'+h.t+'</text>';
+  });
+  cs.forEach(function(c,i){
+    var cx=x0+step*(i+.5),up=c[3]>=c[0],top=y(Math.max(c[0],c[3])),bh=Math.max(1.8,Math.abs(y(c[0])-y(c[3])));
+    s+='<g class="'+(up?'up':'dn')+(i<k?' ctx':'')+'"><line x1="'+cx+'" y1="'+y(c[1])+'" x2="'+cx+'" y2="'+y(c[2])+'"/>';
+    s+='<rect x="'+(cx-bw/2)+'" y="'+top+'" width="'+bw+'" height="'+bh+'" rx="1"/></g>';
+  });
+  (o.mk||[]).forEach(function(m){
+    var c=cs[m.i],cx=x0+step*(m.i+.5),yy=m.below?y(c[2])+15:y(c[1])-7;
+    s+='<text class="mk" x="'+cx+'" y="'+yy+'" text-anchor="middle">'+m.t+'</text>';
+  });
+  return s+'</svg>';
+}
+
+function lines(d){
+  var W=340,H=196,px=20,py=28,p=d.p;
+  var x=function(v){return px+v/100*(W-2*px);},y=function(v){return py+(100-v)/100*(H-2*py);};
+  var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+(d.n||'')+'示意图">';
+  (d.h||[]).forEach(function(h){
+    s+='<line class="lv" x1="'+x(h.a)+'" y1="'+y(h.y)+'" x2="'+x(h.b)+'" y2="'+y(h.y)+'"/>';
+    if(h.t)s+='<text class="lt" x="'+(h.r?x(h.b):x(h.a)+2)+'" y="'+(y(h.y)+(h.u?13:-5))+'"'+(h.r?' text-anchor="end"':'')+'>'+h.t+'</text>';
+  });
+  (d.l||[]).forEach(function(l){
+    s+='<line class="tl" x1="'+x(l[0])+'" y1="'+y(l[1])+'" x2="'+x(l[2])+'" y2="'+y(l[3])+'"/>';
+  });
+  var pts=function(a){return a.map(function(q){return x(q[0])+','+y(q[1]);}).join(' ');};
+  var cut=d.acc==null?p.length-1:d.acc;
+  s+='<polyline class="pp" points="'+pts(p.slice(0,cut+1))+'"/>';
+  if(d.acc!=null)s+='<polyline class="pa" points="'+pts(p.slice(cut))+'"/>';
+  Object.keys(d.lab||{}).forEach(function(key){
+    var i=+key,q=p[i],a=p[i-1],b=p[i+1];
+    var peak=(a?q[1]>a[1]:true)&&(b?q[1]>b[1]:true);
+    var anchor=i===p.length-1?'end':(i===0?'start':'middle');
+    s+='<circle class="dot" cx="'+x(q[0])+'" cy="'+y(q[1])+'" r="3"/>';
+    s+='<text class="mk" x="'+x(q[0])+'" y="'+(y(q[1])+(peak?-9:18))+'" text-anchor="'+anchor+'">'+d.lab[key]+'</text>';
+  });
+  return s+'</svg>';
+}
+
+function flip(d,over){
+  var o={};
+  for(var k in d)o[k]=d[k];
+  o.p=d.p.map(function(q){return [q[0],100-q[1]];});
+  o.h=(d.h||[]).map(function(h){return {y:100-h.y,a:h.a,b:h.b,t:h.t,r:h.r,u:!h.u};});
+  o.l=(d.l||[]).map(function(l){return [l[0],100-l[1],l[2],100-l[3]];});
+  for(var j in over)o[j]=over[j];
+  return o;
+}
+
+var TAG={bull:'看涨反转',bear:'看跌反转',cont:'趋势持续',neutral:'犹豫'};
+function card(d,svg){
+  return '<article class="card">'+svg+
+    '<div class="head"><h3>'+d.n+(d.en?' <span class="en">'+d.en+'</span>':'')+'</h3><span class="tag '+d.tag+'">'+(d.tt||TAG[d.tag])+'</span></div>'+
+    '<p><b>识别</b>　'+d.how+'</p><p class="m"><b>含义</b>　'+d.mean+'</p></article>';
+}
+function fill(id,list,kind){
+  document.getElementById(id).innerHTML=list.map(function(d){
+    return card(d,kind==='c'?candles(d.c,{k:d.k,alt:d.n+'示意图'}):lines(d));
+  }).join('');
+}
+
+var DN3=[[85,88,72,74],[74,76,60,62],[62,64,50,52]], UP3=[[20,32,18,30],[30,44,28,42],[42,56,40,54]];
+var DN2=[[85,88,72,74],[74,76,60,62]], UP2=[[20,32,18,30],[30,44,28,42]];
+
+fill('g-single',[
+  {n:'大阳线',en:'Marubozu',tag:'bull',tt:'强势买方',c:[[30,82,28,80]],how:'实体很长，上下影线很短或没有。',mean:'买方从开盘控制到收盘。出现在突破位置时，常是一段行情的起点。'},
+  {n:'大阴线',en:'Marubozu',tag:'bear',tt:'强势卖方',c:[[80,82,28,30]],how:'实体很长的阴线，几乎没有影线。',mean:'卖方全程主导。跌破支撑时出现，说明支撑已经失效。'},
+  {n:'纺锤线',en:'Spinning Top',tag:'neutral',c:[[52,76,30,58]],how:'实体小，上下影线长度相近。',mean:'双方都试过，谁也没赢。趋势中出现表示动能在减弱。'},
+  {n:'十字星',en:'Doji',tag:'neutral',c:[[55,78,32,55.6]],how:'开盘价和收盘价几乎相同，实体像一条横线。',mean:'市场暂时失去方向。本身不是信号，要等下一根 K 线表态。'},
+  {n:'蜻蜓十字',en:'Dragonfly Doji',tag:'bull',tt:'下方有买盘',c:[[75,76,35,75.5]],how:'开盘、收盘都在最高处，只有长下影。',mean:'大幅下探后被全部买回。在支撑位出现时偏多。'},
+  {n:'墓碑十字',en:'Gravestone Doji',tag:'bear',tt:'上方有卖盘',c:[[35,75,34,35.5]],how:'开盘、收盘都在最低处，只有长上影。',mean:'冲高后被全部卖回。在阻力位出现时偏空。'},
+  {n:'锤子线',en:'Hammer',tag:'bull',k:3,c:DN3.concat([[44,47,22,46]]),how:'下跌之后出现。实体小且在上端，下影线至少是实体的两倍。',mean:'卖方把价格砸下去，又被买方拉回。下一根收阳才算确认。'},
+  {n:'上吊线',en:'Hanging Man',tag:'bear',k:3,c:UP3.concat([[64,66,40,62]]),how:'形状和锤子线一样，但出现在上涨之后。',mean:'高位出现过一次明显抛压。下一根收阴、跌破实体才算确认。'},
+  {n:'射击之星',en:'Shooting Star',tag:'bear',k:3,c:UP3.concat([[60,84,57,58]]),how:'上涨之后出现。实体小且在下端，上影线很长。',mean:'买方冲高失败，被卖方压回。阻力位附近出现时最有参考价值。'},
+  {n:'倒锤子',en:'Inverted Hammer',tag:'bull',k:3,c:DN3.concat([[46,72,45,48]]),how:'形状和射击之星一样，但出现在下跌之后。',mean:'买方第一次尝试反攻。信号较弱，必须等下一根阳线确认。'}
+],'c');
+
+fill('g-double',[
+  {n:'看涨吞没',en:'Bullish Engulfing',tag:'bull',k:2,c:DN2.concat([[60,62,50,52],[50,72,48,70]]),how:'下跌后，一根阳线的实体完全包住前一根阴线的实体。',mean:'买方一根 K 线收复了卖方的全部成果，力量发生交接。'},
+  {n:'看跌吞没',en:'Bearish Engulfing',tag:'bear',k:2,c:UP2.concat([[44,54,42,52],[54,56,32,34]]),how:'上涨后，一根阴线的实体完全包住前一根阳线的实体。',mean:'卖方接手。出现在阻力位或长上影之后更可靠。'},
+  {n:'刺透形态',en:'Piercing Line',tag:'bull',k:2,c:DN2.concat([[70,72,48,50],[44,64,42,62]]),how:'阴线之后，阳线低开，收盘升到阴线实体的一半以上。',mean:'低开没能延续下跌，反而被买回大半。强度弱于吞没。'},
+  {n:'乌云盖顶',en:'Dark Cloud Cover',tag:'bear',k:2,c:UP2.concat([[36,58,34,56],[62,64,42,44]]),how:'阳线之后，阴线高开，收盘跌到阳线实体的一半以下。',mean:'高开被卖方打回。是刺透形态的镜像。'},
+  {n:'看涨孕线',en:'Bullish Harami',tag:'bull',k:2,c:DN2.concat([[72,74,44,46],[52,60,50,58]]),how:'大阴线之后出现一根小阳线，实体完全在阴线实体之内。',mean:'下跌动能突然收缩。这是减速信号，还不是反转，需要后续确认。'},
+  {n:'看跌孕线',en:'Bearish Harami',tag:'bear',k:2,c:UP2.concat([[34,62,32,60],[54,56,46,48]]),how:'大阳线之后出现一根小阴线，实体完全在阳线实体之内。',mean:'上涨动能收缩。跌破大阳线低点时才真正转弱。'},
+  {n:'镊子顶',en:'Tweezer Top',tag:'bear',k:2,c:UP2.concat([[40,70,38,66],[65,70,50,52]]),how:'相邻两根 K 线的最高价几乎相同，前阳后阴。',mean:'同一个价格被拒绝了两次，上方有明确的卖盘。'},
+  {n:'镊子底',en:'Tweezer Bottom',tag:'bull',k:2,c:DN2.concat([[66,68,36,40],[41,58,36,56]]),how:'相邻两根 K 线的最低价几乎相同，前阴后阳。',mean:'同一个价格被买回了两次，下方有明确的买盘。'}
+],'c');
+
+fill('g-triple',[
+  {n:'早晨之星',en:'Morning Star',tag:'bull',k:1,c:[[88,90,76,78],[76,78,52,54],[46,50,40,44],[50,74,48,72]],how:'大阴线、小实体（星）、大阳线。阳线收盘深入第一根阴线实体。',mean:'下跌、停顿、反转三个阶段都完成了，是最经典的底部反转。'},
+  {n:'黄昏之星',en:'Evening Star',tag:'bear',k:1,c:[[18,30,16,28],[30,56,28,54],[62,66,58,60],[56,58,32,34]],how:'大阳线、小实体（星）、大阴线。阴线收盘深入第一根阳线实体。',mean:'上涨、停顿、反转。早晨之星的镜像，出现在顶部。'},
+  {n:'红三兵',en:'Three White Soldiers',tag:'bull',tt:'看涨',k:1,c:[[50,52,38,40],[40,54,38,52],[48,66,46,64],[60,80,58,78]],how:'连续三根阳线，每根开在前一根实体内，收盘逐步抬高，上影短。',mean:'买方持续推进。低位出现是启动信号，高位连续出现要防力竭。'},
+  {n:'三只乌鸦',en:'Three Black Crows',tag:'bear',tt:'看跌',k:1,c:[[50,64,48,62],[62,64,48,50],[54,56,36,38],[42,44,22,24]],how:'连续三根阴线，每根开在前一根实体内，收盘逐步走低，下影短。',mean:'卖方持续施压。高位出现通常意味着上涨已经结束。'},
+  {n:'上升三法',en:'Rising Three Methods',tag:'cont',c:[[30,58,28,56],[54,56,46,48],[49,51,41,43],[44,46,36,38],[40,70,38,68]],how:'大阳线后三根小阴线回落，但不跌破大阳线低点，随后阳线创新高。',mean:'回调只是休息，买方没有离场。属于趋势中继形态。'},
+  {n:'下降三法',en:'Falling Three Methods',tag:'cont',c:[[70,72,42,44],[46,54,44,52],[51,59,49,57],[56,64,54,62],[60,62,30,32]],how:'大阴线后三根小阳线反弹，但不突破大阴线高点，随后阴线创新低。',mean:'反弹无力，卖方仍在控制。属于下跌中继形态。'}
+],'c');
+
+var sUp={n:'上升趋势',tag:'bull',tt:'多头主导',p:[[0,12],[15,45],[27,30],[45,65],[57,48],[78,88],[90,72],[100,84]],lab:{1:'HH',2:'HL',3:'HH',4:'HL',5:'HH',6:'HL'},how:'高点一个比一个高，低点也一个比一个高。',mean:'只在回调到 HL 附近时找做多机会，不猜顶。'};
+fill('g-structure',[
+  sUp,
+  flip(sUp,{n:'下降趋势',tag:'bear',tt:'空头主导',lab:{1:'LL',2:'LH',3:'LL',4:'LH',5:'LL',6:'LH'},how:'低点一个比一个低，高点也一个比一个低。',mean:'只在反弹到 LH 附近时找做空机会，不猜底。'}),
+  {n:'震荡区间',tag:'neutral',tt:'无方向',p:[[0,50],[12,78],[26,24],[40,77],[54,23],[68,79],[82,25],[100,60]],h:[{y:79,a:6,b:100,t:'阻力'},{y:23,a:6,b:100,t:'支撑',u:true}],how:'高点和低点都停在相近的水平，价格在两条线之间来回。',mean:'区间内部的信号最不可靠。要么在上下沿操作，要么等突破。'},
+  {n:'结构突破 BOS',en:'Break of Structure',tag:'cont',p:[[0,15],[20,52],[34,36],[58,78],[70,60],[100,96]],h:[{y:78,a:58,b:100,t:'前高',u:true,r:true}],lab:{3:'HH',4:'HL',5:'BOS'},acc:4,how:'上升趋势中，价格收盘突破最近一个波段高点。',mean:'趋势得到延续的确认。下一次回调形成的低点就是新的 HL。'},
+  {n:'性质转变 CHoCH',en:'Change of Character',tag:'bear',tt:'趋势可能反转',p:[[0,18],[15,50],[26,36],[45,76],[56,58],[70,86],[84,44],[92,55],[100,28]],h:[{y:58,a:56,b:100,t:''}],lab:{3:'HH',4:'HL',5:'HH',6:'CHoCH',7:'LH'},acc:5,how:'上升趋势中，价格第一次跌破最近一个 HL。',mean:'上升结构被破坏，是趋势可能转向的第一个警告。随后出现 LH 才算确认。'},
+  {n:'支撑阻力互换',tag:'cont',tt:'关键位',p:[[0,28],[14,60],[26,42],[40,60],[50,46],[66,82],[78,61],[100,95]],h:[{y:60,a:6,b:100,t:''}],lab:{1:'阻力',3:'阻力',6:'变支撑'},acc:4,how:'多次压住价格的水平位被突破后，价格回踩该位置并站稳。',mean:'原来想卖的人已经离场，原来踏空的人在这里买。回踩是最常用的入场点。'}
+],'l');
+
+var dTop={n:'双顶（M 顶）',en:'Double Top',tag:'bear',p:[[0,12],[24,80],[42,48],[60,79],[78,38],[85,48],[100,14]],h:[{y:48,a:30,b:100,t:'颈线',r:true}],lab:{1:'顶 1',3:'顶 2',5:'回踩'},acc:3,how:'两次上攻停在相近的高点，随后收盘跌破中间低点（颈线）。',mean:'第二次上攻没有创新高，买方力竭。目标约等于顶到颈线的高度。'};
+var hs={n:'头肩顶',en:'Head and Shoulders',tag:'bear',p:[[0,10],[16,58],[28,40],[46,85],[64,40],[76,58],[88,32],[93,40],[100,12]],h:[{y:40,a:20,b:100,t:'颈线',r:true}],lab:{1:'左肩',3:'头',5:'右肩'},acc:5,how:'三个高点，中间最高，右肩低于头。跌破连接两个低点的颈线才算完成。',mean:'右肩是第一个更低的高点，趋势在这里已经变了。目标约等于头到颈线的高度。'};
+var triUp={n:'上升三角形',en:'Ascending Triangle',tag:'bull',tt:'偏多',p:[[0,20],[15,75],[28,35],[42,75],[54,48.8],[66,75],[75,60],[100,96]],l:[[10,75,88,75],[22,31.8,82,63.7]],lab:{7:'突破'},acc:6,how:'上沿水平，低点不断抬高，波动越来越窄。',mean:'卖方守着同一个价格，买方却越买越高。多数向上突破。'};
+var triSym={n:'对称三角形',en:'Symmetrical Triangle',tag:'cont',tt:'等待突破',p:[[0,15],[14,85],[28,25],[42,72.6],[54,36.6],[66,62],[75,46],[100,90]],l:[[8,87.7,84,54],[22,22.3,84,50]],lab:{7:'突破'},acc:6,how:'高点降低、低点抬高，两条线向中间收敛。',mean:'双方都在退让，方向未定。通常沿原趋势方向突破，等收盘确认再跟。'};
+var flag={n:'牛旗',en:'Bull Flag',tag:'cont',p:[[0,8],[30,70],[38,58],[46,66],[54,54],[62,62],[70,50],[100,95]],l:[[30,70,76,58.5],[32,59.5,76,48.5]],lab:{1:'旗杆',7:'突破'},acc:6,how:'一段急涨（旗杆）后，价格在一个向下倾斜的小通道里缓慢回落。',mean:'急涨后的获利了结，回调浅而慢。突破旗面上沿后，目标约等于旗杆长度。'};
+var wedge={n:'上升楔形',en:'Rising Wedge',tag:'bear',p:[[0,10],[18,50],[28,36],[44,64.5],[54,54.4],[68,78],[76,70],[84,87],[100,40]],l:[[12,46.6,92,91.4],[22,31.8,92,81.3]],lab:{8:'跌破'},acc:7,how:'高点和低点都在抬高，但两条线逐渐收敛，每次新高的幅度越来越小。',mean:'价格还在涨，力度却在衰减。跌破下沿后常快速回落。'};
+fill('g-chart',[
+  dTop,
+  flip(dTop,{n:'双底（W 底）',en:'Double Bottom',tag:'bull',lab:{1:'底 1',3:'底 2',5:'回踩'},how:'两次下探停在相近的低点，随后收盘突破中间高点（颈线）。',mean:'第二次下探没有创新低，卖方力竭。目标约等于底到颈线的高度。'}),
+  hs,
+  flip(hs,{n:'头肩底',en:'Inverse Head and Shoulders',tag:'bull',how:'三个低点，中间最低，右肩高于头。突破颈线才算完成。',mean:'右肩是第一个更高的低点。目标约等于头到颈线的高度。'}),
+  triUp,
+  flip(triUp,{n:'下降三角形',en:'Descending Triangle',tag:'bear',tt:'偏空',lab:{7:'跌破'},how:'下沿水平，高点不断降低，波动越来越窄。',mean:'买方守着同一个价格，卖方却越卖越低。多数向下跌破。'}),
+  triSym,
+  flag,
+  flip(flag,{n:'熊旗',en:'Bear Flag',tag:'cont',lab:{1:'旗杆',7:'跌破'},how:'一段急跌（旗杆）后，价格在一个向上倾斜的小通道里缓慢反弹。',mean:'反弹弱而慢，卖方在等更好的价格。跌破旗面下沿后继续下跌。'}),
+  wedge,
+  flip(wedge,{n:'下降楔形',en:'Falling Wedge',tag:'bull',lab:{8:'突破'},how:'高点和低点都在降低，但两条线逐渐收敛，每次新低的幅度越来越小。',mean:'价格还在跌，力度却在衰减。突破上沿后常快速反弹。'})
+],'l');
+
+document.getElementById('g-example').innerHTML=candles([
+  [22,30,20,29],[29,38,28,37],[37,46,36,44],[44,45,36,38],[38,40,31,33],[33,42,32,41],[41,52,40,51],[51,62,50,60],[60,68,58,66],
+  [66,69,60,62],[62,63,54,55],[55,56,48,50],[50,51,45,47],[46,59,45,58],[58,67,57,66],[66,76,65,75],[75,84,73,82]
+],{w:640,h:320,py:30,step:30,x0:40,alt:'上升趋势中回踩前高并出现看涨吞没的示例',
+  hl:[{v:46,from:2,to:18.2,t:'前高，突破后变支撑'}],
+  mk:[{i:2,t:'前高'},{i:8,t:'HH'},{i:13,t:'看涨吞没',below:true}]});
+</script>
+</body>
+</html>

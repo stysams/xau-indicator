@@ -1,24 +1,25 @@
-import { barsMatchTf, pbClosedEnd } from '../core/bars.js';
+import { barsMatchTf, pbClosedEnd, tfSpanMs } from '../core/bars.js';
 import { px } from '../core/format.js';
 import { bollCore, ema } from '../core/math.js';
 import { tzParts } from '../core/session.js';
 import { mkt, state } from '../state.js';
 import { dailyTrendDirs, detectH1Breakout } from './pattern-h1.js';
-import { patternObserveOnly } from './pattern-status.js';
+import { markNotice, patternObserveOnly } from './pattern-status.js';
 import { createObservations, enhancedHistoryAllows, liveEnhancedContext, trend15Series } from './pattern-enhanced.js';
 import { classifyRegime, regimeAligned } from './pattern-regime.js';
 import { newsView } from './pattern-news.js';
 import { findXaudzSetups, XAUDZ_MIN_BARS } from './xaudz.js';
 import { KC_HTF, KC_MIN_BARS, kcArmed, kcBothDirs, kcHtfDirs, kcLevels, kcRule, kcSeries, kcSignal, kcSupports, kcTrail } from './pattern-kc.js';
+import { ZB_LABEL, ZB_MIN_BARS, isZbMode, zbSeries, zbSignalsAt } from './pattern-zb.js';
 
-export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz', 'kc', 'enhanced'];
+export const PATTERN_MODES = ['classic', 'safe', 'strict', 'xaudz', 'kc', 'enhanced', 'zb1', 'zb2', 'zb3'];
 
 export function normalizePatternMode(v) {
   return PATTERN_MODES.indexOf(v) >= 0 ? v : 'classic';
 }
 
 // safe（防追顶）的计算保留给离线回测，旧设置里存的这一档在页面上按经典处理。
-export const PANEL_MODES = ['classic', 'strict', 'xaudz', 'kc', 'enhanced'];
+export const PANEL_MODES = ['classic', 'strict', 'xaudz', 'kc', 'enhanced', 'zb1', 'zb2', 'zb3'];
 
 export function normalizePanelMode(v) {
   return PANEL_MODES.indexOf(v) >= 0 ? v : 'classic';
@@ -90,6 +91,21 @@ export function stepOrder(o, bar, i, beOffset) {
 // TP1 触达后保本位离开仓价的距离。止损已移到更有利的位置时（KC 档）不往回放
 function beOffsetOf(o) {
   return Math.max(o.atr * BE_CUSHION_ATR, o.dir * (o.sl - o.entry));
+}
+
+// 3 分及以上周期：持仓期间的新信号和反向形态也给提醒，不改动持仓。1 分与 10 秒信号太密，不提醒
+export function isAlertTf(tf) {
+  return tfSpanMs(tf) >= 3 * 60000;
+}
+
+// 同一类提醒连着出现时，隔开这么多根才算新的一次，避免突破行情里每根都提醒
+export const REPEAT_GAP = 5;
+
+// 与持仓反向的形态，且收盘已越过 EMA20，才算走势转弱；只看形态会在正常回踩时反复提醒
+function adversePattern(klines, i, atrArr, e20) {
+  if (i < 20) return null;
+  const p = detectSweepPattern(klines, i, atrArr, 8) || detectBarPattern(klines, i, atrArr, 'classic');
+  return p && H1_REV_CODES.has(p.code) && p.dir * (klines[i].c - e20[i]) > 0 ? p : null;
 }
 
 // KC 档逐根推进：先按现有止损与目标结算，未平仓再用本根收盘移动止损
@@ -1147,6 +1163,70 @@ function computeKcPlan(klines, ticker, now, opts) {
   };
 }
 
+// 指标 1 / 2 / 3。原码只有开 / 加 / 平仓信号，没有止损止盈，订单只带入场价，也就没有按 R 计的盈亏与点位记录。
+// stats 只记胜负：开仓到平仓的价差扣成本后为正算胜，与其它档位同一口径；加仓不另计
+// signals 为图上的全部信号，marks 只留开仓信号，供大周期信号判断有没有新单
+function computeZbPlan(klines, ticker, now, mode) {
+  const pack = {
+    ...emptyPlan(now, mode, ZB_LABEL[mode] + '由 TradingHero 指标移植，只给出开仓、加仓和平仓信号。'),
+    multText: '指标没有给出止损和止盈',
+    signals: [],
+    stats: null,
+  };
+  if (!klines || klines.length <= ZB_MIN_BARS) {
+    const why = '需要至少 ' + (ZB_MIN_BARS + 1) + ' 根 K 线';
+    return { ...pack, label: why, rfSignal: why };
+  }
+  const n = klines.length;
+  const end = pbClosedEnd(klines);
+  const s = zbSeries(klines, mode);
+  const signals = [];
+  let active = null;
+  let total = 0;
+  let wins = 0;
+  const settle = (price) => {
+    total++;
+    if (active.dir * (price - active.entry) > tradeCostPx(active.entry)) wins++;
+    active = null;
+  };
+  for (let i = ZB_MIN_BARS; i <= end; i++) {
+    const k = klines[i];
+    for (const x of zbSignalsAt(s, i)) {
+      const sig = { i: i, t: k.t, dir: x.dir, entry: k.c, text: x.text, below: x.below, color: x.color, pattern: { dir: x.dir, name: x.text, code: x.code } };
+      signals.push(sig);
+      if (x.code === 'exit_long' || x.code === 'exit_short') {
+        if (active && active.dir === (x.code === 'exit_long' ? 1 : -1)) settle(k.c);
+      } else if ((x.code === 'open_long' || x.code === 'open_short') && (!active || active.dir !== x.dir)) {
+        // 指标 3 反向开仓时可能不另给平仓信号，按换向处理
+        if (active) settle(k.c);
+        active = { ...sig, id: k.t + ':' + x.dir + ':' + mode, status: 'open', hitTp1: false, breakeven: false };
+      }
+    }
+  }
+  const live = end < n - 1 ? zbSignalsAt(s, n - 1) : [];
+  const open = live.find((x) => x.code === 'open_long' || x.code === 'open_short');
+  const last = signals[signals.length - 1];
+  const lastPx = ticker && Number.isFinite(ticker.last) && ticker.last > 0 ? ticker.last : klines[n - 1].c;
+  const pnlPts = active ? active.dir * (lastPx - active.entry) : null;
+  const visible = (arr) => arr.map((v, i) => (i < ZB_MIN_BARS || i > end ? null : v));
+  return {
+    ...pack,
+    ok: true,
+    sig: [mode, end, klines[end].t, active && active.id, signals.length, live.map((x) => x.code)].join('|'),
+    label: active ? (active.dir > 0 ? '多头' : '空头') + ' · ' + ZB_LABEL[mode] + ' · 开 ' + px(active.entry) : ZB_LABEL[mode] + ' · 观望',
+    rfSignal: live.length ? '预备 · ' + live.map((x) => x.text).join('、') : (last ? '最近信号 ' + last.text + ' ' + px(last.entry) : '等待信号'),
+    active: active,
+    forming: open && (!active || active.dir !== open.dir) ? { dir: open.dir, name: open.text, code: open.code } : null,
+    signals: signals,
+    marks: signals.filter((x) => x.pattern.code.startsWith('open')),
+    stats: { total: total, wins: wins, losses: total - wins, winRate: total ? wins / total : null, enough: total >= PATTERN_STATS_MIN_N, minN: PATTERN_STATS_MIN_N },
+    lastPx: lastPx,
+    pnlPts: pnlPts,
+    pnlPct: active ? (pnlPts / active.entry) * 100 : null,
+    rails: { mid: visible(s.KCM), up1: visible(s.KCU), lo1: visible(s.KCL) },
+  };
+}
+
 // opts.daily：1h 周期用的日线；不传时由足够长的 1h K 线合成（离线回测）
 // opts.costFree：放开成本限制，成本占比过高的单也开，并标 overCost。只由页面开关传入，离线回测始终按限制计算
 // opts.atrMult：经典档止损的 ATR 倍数，只由页面滑杆传入；不传为默认倍数，离线回测始终用默认
@@ -1156,6 +1236,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   const mode = normalizePatternMode(modeOverride != null ? modeOverride : state.patternMode);
   if (mode === 'xaudz') return computeXaudzPlan(klines, ticker, now);
   if (mode === 'kc') return computeKcPlan(klines, ticker, now, opts);
+  if (isZbMode(mode)) return computeZbPlan(klines, ticker, now, mode);
   const enhanced = mode === 'enhanced';
   if (enhanced && (state.mkt !== 'xau' || state.tf !== '1m')) {
     const why = '多周期增强仅支持黄金 1 分钟';
@@ -1203,9 +1284,58 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
   let coolUntil = -1;
   const costFree = !enhanced && !!(opts && opts.costFree);
   const lossPause = !enhanced && use1mClassicSr && !!(opts && opts.lossPause);
+  const alerts = isAlertTf(tf);
   let overCost = 0;
+  // 各类提醒上次出现在第几根，开新单时重置
+  let lastAt = {};
   const marks = [];
   const history = [];
+  const closeActive = () => {
+    lastClosed = active;
+    history.push(active);
+    active = null;
+  };
+  // marks 的 kind：不填为开单；其余是持仓期间的提醒，repeat 同向新信号、counter 反向新信号、weak 反向形态
+  const orderMark = (o, kind) => ({
+    i: o.i,
+    t: o.t,
+    dir: o.dir,
+    entry: o.entry,
+    sl: o.origSl,
+    tp1: o.tp1,
+    tp2: o.tp2,
+    pattern: o.pattern,
+    session: o.session,
+    overCost: o.overCost,
+    ...(kind ? { kind: kind } : {}),
+  });
+  const remind = (kind, mark) => {
+    const again = !(mark.i - lastAt[kind] <= REPEAT_GAP);
+    lastAt[kind] = mark.i;
+    if (!again) return;
+    // 同一根上既有反向形态又有新信号，只留新信号
+    const last = marks[marks.length - 1];
+    if (last && last.i === mark.i && last.kind === 'weak') marks.pop();
+    marks.push(mark);
+  };
+  // 空仓时开单；到 TP1 后遇反向信号反手；其余持仓期间的信号只提醒，不改动持仓
+  const place = (o) => {
+    if (active && (active.dir === o.dir || !active.hitTp1)) {
+      const kind = active.dir === o.dir ? 'repeat' : 'counter';
+      if (!o.overCost) remind(kind, orderMark(o, kind));
+      return;
+    }
+    if (active) {
+      active.status = 'flip';
+      active.exitI = o.i;
+      active.exitPx = o.entry;
+      closeActive();
+    }
+    if (o.overCost) overCost++;
+    active = o;
+    lastAt = { repeat: o.i };
+    marks.push(orderMark(o));
+  };
 
   for (let i = live ? 0 : 15; i <= end; i++) {
     if (macroSr) {
@@ -1220,19 +1350,27 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
 
     // 1. 先检查当前持仓是否触发止损 / TP1（自动移动保本）/ TP2
     if (active && stepOrder(active, k, i, active.atr * BE_CUSHION_ATR)) {
-      lastClosed = active;
-      history.push(active);
       if (active.status === 'sl') {
         if (isStrict) coolUntil = i + 2;
         else if (mode === 'safe') coolUntil = i + 1;
       }
-      active = null;
+      closeActive();
     }
 
-    // 统一风控：未触达 TP1 前严禁反向信号提前割肉平仓；仅触达 TP1 锁利后遇反向合格信号才锁利反手
+    // 2. 3 分及以上：未到 TP1 时出现反向形态，提醒走势转弱，由人决定要不要止损或保本
+    if (alerts && active && !active.hitTp1) {
+      const bad = adversePattern(klines, i, atrArr, e20);
+      if (bad && bad.dir !== active.dir) {
+        const gain = active.dir * (k.c - active.entry) > tradeCostPx(active.entry, mkt());
+        remind('weak', { i: i, t: k.t, dir: bad.dir, entry: k.c, pattern: bad, kind: 'weak', gain: gain });
+      }
+    }
+
+    // 统一风控：未触达 TP1 前严禁反向信号提前割肉平仓；仅触达 TP1 锁利后遇反向合格信号才锁利反手。
+    // 3 分以下持仓期间不理会新信号；3 分及以上继续往下识别，只用来提醒
     const recorded = live && live.observations.orders.get(k.t);
     if (!recorded && (i < 20 || (live && i !== end))) continue;
-    if (active && !active.hitTp1) continue;
+    if (active && !active.hitTp1 && !alerts) continue;
     if (!active && i <= coolUntil) continue;
 
     if (h1Cfg) {
@@ -1240,28 +1378,8 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
       if (!h1Daily || i < 50) continue;
       const patH = detectH1Pattern(klines, i, atrArr, mode);
       if (!patH || !h1Aligned(patH.dir, h1Daily[i], e20[i], e50[i])) continue;
-      if (active && active.dir === patH.dir) continue;
       const sessH = withAtrMult(h1Session(k.t * 1000, h1Cfg, patH.code === 'h1_break_up' || patH.code === 'h1_break_dn'), atrMult);
-      const orderH = buildOrder(klines, i, patH.dir, patH, at, sessH, false);
-      if (active) {
-        active.status = 'flip';
-        active.exitI = i;
-        active.exitPx = k.c;
-        lastClosed = active;
-        history.push(active);
-      }
-      active = orderH;
-      marks.push({
-        i: i,
-        t: k.t,
-        dir: patH.dir,
-        entry: orderH.entry,
-        sl: orderH.origSl,
-        tp1: orderH.tp1,
-        tp2: orderH.tp2,
-        pattern: patH,
-        session: sessH,
-      });
+      place(buildOrder(klines, i, patH.dir, patH, at, sessH, false));
       continue;
     }
 
@@ -1283,7 +1401,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
       if (mode === 'safe' && isChasingExtreme(klines, i, patT.dir, effAt, boll, { lookback: 24, maxPos: 0.78, maxZ: 1.5 })) continue;
     }
     if (!patT) continue;
-    if (active && active.dir === patT.dir) continue;
+    if (active && active.dir === patT.dir && !alerts) continue;
     if (lossPause && lossPauseLeft(history, patT.dir, i) > 0) continue;
 
     const sessT = recorded ? recorded.session : withAtrMult(sessionProfileForTs(k.t * 1000, tf), atrMult);
@@ -1301,41 +1419,7 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     }
     orderT.overCost = !enhanced && costTooHigh(orderT, mkt(), tf);
     if (orderT.overCost && !costFree) continue;
-    if (orderT.overCost) overCost++;
-    if (!active) {
-      active = orderT;
-      marks.push({
-        i: i,
-        t: k.t,
-        dir: patT.dir,
-        entry: active.entry,
-        sl: active.origSl,
-        tp1: active.tp1,
-        tp2: active.tp2,
-        pattern: patT,
-        session: sessT,
-        overCost: active.overCost,
-      });
-    } else if (active.hitTp1 && active.dir !== patT.dir) {
-      active.status = 'flip';
-      active.exitI = i;
-      active.exitPx = orderT.entry;
-      lastClosed = active;
-      history.push(active);
-      active = orderT;
-      marks.push({
-        i: i,
-        t: k.t,
-        dir: patT.dir,
-        entry: active.entry,
-        sl: active.origSl,
-        tp1: active.tp1,
-        tp2: active.tp2,
-        pattern: patT,
-        session: sessT,
-        overCost: active.overCost,
-      });
-    }
+    place(orderT);
   }
 
   // 正在暂停的方向，剩余根数从下一根收盘的 K 线算起
@@ -1515,9 +1599,10 @@ export function computePatternPlan(klines, ticker, nowMs, modeOverride, opts) {
     ...(enhanced ? { observeOnly: true, enhanced: context?.view || null } : {}),
     cost: enhanced ? null : costLimitState(tf, mkt(), cEnd, atEnd, liveSess.slMult, costFree),
     overCost: overCost,
+    notice: active ? markNotice(marks[marks.length - 1], end) : '',
     atrMult: atrMult,
     lossPause: use1mClassicSr && !enhanced ? { on: lossPause, dir: pausedDir, left: pauseLeft, ...LOSS_PAUSE } : null,
-    marks: marks.slice(-12),
+    marks: marks.slice(alerts ? -40 : -12),
     history: history,
     stats: stats,
     pnlPct: pnlPct,

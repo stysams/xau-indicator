@@ -53,8 +53,8 @@ function levelVisualStyle(lv) {
   }
   if (lv.kind === 'res') {
     return {
-      color: '#b84a27',
-      badgeBg: '#b84a27',
+      color: 'var(--res)',
+      badgeBg: 'var(--res)',
       dash: '3 3',
       width: lv.index === 1 ? '1.35' : '1.15',
       opacity: lv.index === 1 ? '.86' : '.72',
@@ -63,8 +63,8 @@ function levelVisualStyle(lv) {
     };
   }
   return {
-    color: '#176c6b',
-    badgeBg: '#176c6b',
+    color: 'var(--accent)',
+    badgeBg: 'var(--accent)',
     dash: '3 3',
     width: lv.index === 1 ? '1.35' : '1.15',
     opacity: lv.index === 1 ? '.86' : '.72',
@@ -262,7 +262,7 @@ export function drawAiOverlay(chartRoot, plotSvg, y, lo, hi, plotTop, plotBottom
     const badgeText = svgEl('text', {
       x: (badgeX + badgeW / 2).toFixed(1),
       y: (badgeY + 0.5).toFixed(1),
-      fill: '#ffffff',
+      fill: 'var(--on-fill)',
       'font-size': '9.8',
       'font-weight': '750',
       'font-family': 'var(--font-mono)',

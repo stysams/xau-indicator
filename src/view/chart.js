@@ -8,7 +8,7 @@ import { getHkld } from '../indicators/hkld.js';
 import { getHold } from '../indicators/hold.js';
 import { getHs, hsNeckAt } from '../indicators/hs.js';
 import { getPatSr } from '../indicators/pattern-sr.js';
-import { patternWording } from '../indicators/pattern-status.js';
+import { markText, patternWording } from '../indicators/pattern-status.js';
 import { getPatternPlan } from '../indicators/pattern.js';
 import { getPatternLevels } from '../indicators/pattern-level.js';
 import { getOrderRange } from '../indicators/pattern-range.js';
@@ -19,9 +19,10 @@ import { getManualSr, getSr, manualSrSignature, srTitle } from '../indicators/sr
 import { getStack, STACK_TFS, stackMarkIndex } from '../indicators/stack.js';
 import { getSuperTrend } from '../indicators/supertrend.js';
 import { getTrap } from '../indicators/trap.js';
-import { $, H, PAD, W, state } from '../state.js';
+import { $, H, PAD, W, chartBox, setChartSize, state } from '../state.js';
 import { simOpenOrders } from '../trade/sim.js';
 import { bollDash, bollSt, syncManualSrUi } from '../ui/indicator-menu.js';
+import { averageColor, renderChartLegend } from './legend.js';
 import { drawOscPanes, findPane, oscLayout, paneY } from './osc.js';
 import { clipSegmentX, drawBox, drawDiv3, drawFib, drawHkld, drawHold, drawOrderRange, drawPatSr, drawPatternLevels, drawPatternPlan, drawPbSetup, drawPoc, drawTrapSetup } from './overlays.js';
 import { renderPocStatus } from './panels.js';
@@ -29,7 +30,7 @@ import { drawSignalRail } from './signal-rail.js';
 import { bollAreaD, lineD, lineSegD, svgEl } from './svg.js';
 import { aiOverlaySignature, aiTooltipLineForBar, drawAiOverlay, expandScaleForAi } from './ai-overlay.js';
 import { drawFastOverlay, drawSimOverlay, openFastTrade, placeFastTags } from './trade-overlay.js';
-import { candleBodyWidth, chartSlice, chartXScale, priceLevelsInRange, priceRangeForMagnify, updateZoomLabel } from './viewport.js';
+import { candleBodyWidth, chartSlice, chartXScale, defaultViewCount, priceLevelsInRange, priceRangeForMagnify, updateZoomLabel } from './viewport.js';
 
 function stackLevelSignature(pack) {
   const layers = (pack && pack.layers) || {};
@@ -40,13 +41,23 @@ function stackLevelSignature(pack) {
   }).join('|');
 }
 
-export function drawChart(klines, ticker, hover) {
+// 画布跟随容器的实际像素，文字和蜡烛不再被拉伸
+function syncChartBox(chart, size) {
+  const box = $('chartWrap');
+  if (!box || !(size ? setChartSize(size.width, size.height) : setChartSize(box.clientWidth, box.clientHeight))) return;
+  chart.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+}
+
+// size 只给小窗用：临时按指定尺寸画，画完由调用方再画一次恢复
+export function drawChart(klines, ticker, hover, size) {
   const chart = $('chart');
+  syncChartBox(chart, size);
   chart.replaceChildren();
   const usidxResizer = $('usidxResizer');
   if (usidxResizer) usidxResizer.hidden = true;
   $('chartEmpty').style.display = klines.length ? 'none' : 'grid';
   if (!klines.length) {
+    renderChartLegend(null);
     hideCrosshair();
     placeLastTag(null);
     placeFastTags();
@@ -83,7 +94,8 @@ export function drawChart(klines, ticker, hover) {
   let lo = Infinity, hi = -Infinity;
   vis.forEach((k) => { lo = Math.min(lo, k.l); hi = Math.max(hi, k.h); });
   const candleLo = lo, candleHi = hi;
-  const fitCandles = view.count < klines.length;
+  // 放大后价格轴贴合可见蜡烛；窄屏的默认视窗不算放大，仍要容下布林带和点位
+  const fitCandles = view.count < defaultViewCount(klines.length);
   averageSeries.forEach((line) => line.values.forEach((v) => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
   if (state.ind.vwap) {
     view.vwap.forEach((v) => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
@@ -106,7 +118,7 @@ export function drawChart(klines, ticker, hover) {
     });
   }
   if (rails) {
-    [rails.up1, rails.up2, rails.lo1, rails.lo2].forEach((line) => line.slice(view.start, view.end).forEach((v) => {
+    [rails.up1, rails.up2, rails.lo1, rails.lo2].filter(Boolean).forEach((line) => line.slice(view.start, view.end).forEach((v) => {
       if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     }));
   }
@@ -122,12 +134,13 @@ export function drawChart(klines, ticker, hover) {
     }
     const patSpan = (hi - lo) || 1;
     const markPad = patSpan * 0.055;
-    (pattern.marks || []).forEach((mk) => {
+    (pattern.signals || pattern.marks || []).forEach((mk) => {
       if (!mk || mk.i < view.start || mk.i >= view.end) return;
       const bar = klines[mk.i];
       if (!bar) return;
-      if (mk.dir > 0 && Number.isFinite(bar.l)) lo = Math.min(lo, bar.l - markPad);
-      if (mk.dir < 0 && Number.isFinite(bar.h)) hi = Math.max(hi, bar.h + markPad);
+      const below = mk.below != null ? mk.below : mk.dir > 0;
+      if (below && Number.isFinite(bar.l)) lo = Math.min(lo, bar.l - markPad);
+      if (!below && Number.isFinite(bar.h)) hi = Math.max(hi, bar.h + markPad);
     });
   }
   simOpenOrders().forEach((o) => {
@@ -351,7 +364,7 @@ export function drawChart(klines, ticker, hover) {
   const bodyStroke = bodyW < 2.2
     ? Math.max(0.35, Math.min(0.95, bodyW * 0.22))
     : Math.min(1.4, Math.max(0.7, bodyW * 0.05));
-  const hollowUp = bodyW >= 2.2;
+  const hollowUp = bodyW >= 2.2 && !chartBox.narrow;
   const i0 = Math.max(0, view.start);
   const x = xScale.local;
   const xi = xScale.index;
@@ -365,7 +378,7 @@ export function drawChart(klines, ticker, hover) {
     const yy = y(v);
     gGrid.appendChild(svgEl('line', {
       x1: PAD.l, x2: W - PAD.r, y1: yy, y2: yy,
-      stroke: 'rgba(15,35,34,.10)', 'stroke-width': '1',
+      stroke: 'var(--grid)', 'stroke-width': '1',
     }));
     if (lastY != null && Math.abs(yy - lastY) < 13) continue;
     const t = svgEl('text', {
@@ -611,37 +624,27 @@ export function drawChart(klines, ticker, hover) {
     if (id) path.setAttribute('id', id);
     svg.appendChild(path);
   }
-  const averageColors = ['var(--warn)', 'var(--accent)', 'var(--accent-2)', 'var(--ink-1)', 'var(--up)', 'var(--down)', 'var(--ink-2)'];
   averageSeries.forEach((line, i) => {
-    poly(line.values, averageColors[i % averageColors.length], line.kind === 'ema' ? '4 2' : '', 'ck-average-' + line.id);
+    poly(line.values, averageColor(i), line.kind === 'ema' ? '4 2' : '', 'ck-average-' + line.id);
   });
   if (state.ind.vwap) poly(view.vwap, 'var(--accent-2)', '6 3', 'ck-vwap');
 
-  const legend = svgEl('g', { id: 'ck-ma-legend' });
-  let legendY = PAD.t + 13;
-  const legendRows = [];
-  averageSeries.forEach((line, i) => {
-    const v = line.values[line.values.length - 1];
-    if (v != null) legendRows.push([line.label, v, averageColors[i % averageColors.length], line.id]);
-  });
-  legendRows.forEach((row) => {
-    const text = svgEl('text', { x: PAD.l + 7, y: legendY, fill: row[2], 'font-size': '11', 'font-weight': '700', 'font-family': 'var(--font-mono)', stroke: 'var(--bg)', 'stroke-width': '3', 'paint-order': 'stroke' });
-    text.setAttribute('id', 'ck-average-label-' + row[3]);
-    text.textContent = row[0] + ' ' + px(row[1]);
-    legend.appendChild(text);
-    legendY += 14;
-  });
-  if (legendRows.length) svg.appendChild(legend);
-
-  // KC 档的双通道，只画到最后一根已收盘的 K 线
+  // KC 档的双通道、指标 1 / 2 / 3 的单通道，只画到最后一根已收盘的 K 线
   if (rails) {
     const kcLine = (key, stroke, width, dash) => {
       const d = lineSegD(rails[key].slice(i0, i0 + nBars), x, y);
       if (d) svg.appendChild(svgEl('path', { id: 'ck-kc-' + key, d: d, fill: 'none', stroke: stroke, 'stroke-width': width, 'stroke-dasharray': dash, opacity: '.75' }));
     };
-    kcLine('mid', 'var(--ink-3)', '1.4', '');
-    ['up1', 'lo1'].forEach((key) => kcLine(key, 'var(--accent)', '1.3', ''));
-    ['up2', 'lo2'].forEach((key) => kcLine(key, 'var(--warn)', '1.3', '2 3'));
+    if (pattern.signals) {
+      // 原码配色：中轨黄色加粗，上轨红，下轨绿
+      kcLine('mid', '#d4a200', '2', '');
+      kcLine('up1', 'var(--red)', '1.3', '');
+      kcLine('lo1', 'var(--green)', '1.3', '');
+    } else {
+      kcLine('mid', 'var(--ink-3)', '1.4', '');
+      ['up1', 'lo1'].forEach((key) => kcLine(key, 'var(--accent)', '1.3', ''));
+      ['up2', 'lo2'].forEach((key) => kcLine(key, 'var(--warn)', '1.3', '2 3'));
+    }
   }
 
   if (stPack && stPack.ok) {
@@ -1007,6 +1010,7 @@ export function drawChart(klines, ticker, hover) {
       });
       usedY.push(labY);
       const lab = svgEl('text', {
+        class: 'mini-skip',
         x: (x2 - 4).toFixed(1),
         y: labY.toFixed(1),
         fill: color,
@@ -1176,16 +1180,18 @@ export function drawChart(klines, ticker, hover) {
     svg.appendChild(lastLine);
   }
   drawOscPanes(chart, view, osc.panes, x, nBars, bodyW);
+  // 副图的上下限在绘制时才定下来，回填后最后一根才能只做局部更新
+  state.chartScale.panes.forEach((p, i) => { p.lo = osc.panes[i].lo; p.hi = osc.panes[i].hi; });
+  renderChartLegend(view, stPack, vis.length ? i0 + nBars - 1 : -1);
   refreshCrosshair();
   placeLastTag(lastPx);
   placeFastTags();
 
-  const wrapW = ($('chartWrap') && $('chartWrap').clientWidth) || 960;
-  const tickN = wrapW < 520 ? 4 : 6;
+  const tickN = W < 520 ? 4 : 6;
   const step = Math.max(1, Math.round(nBars / tickN));
   for (let i = 0; i < nBars; i += step) {
     const t = svgEl('text', {
-      x: x(i), y: H - 8, fill: 'var(--ink-3)', 'font-size': '11',
+      x: Math.max(PAD.l + 17, x(i)), y: H - 8, fill: 'var(--ink-3)', 'font-size': '11',
       'text-anchor': 'middle', 'font-family': 'var(--font-mono)',
     });
     t.textContent = fmtAxis(vis[i].t);
@@ -1294,10 +1300,8 @@ export function patchLastCandle(klines) {
   (view.averageSeries || []).forEach((line) => {
     const path = document.getElementById('ck-average-' + line.id);
     if (path) path.setAttribute('d', lineD(line.values, x, y));
-    const label = document.getElementById('ck-average-label-' + line.id);
-    const last = line.values[line.values.length - 1];
-    if (label && last != null) label.textContent = line.label + ' ' + px(last);
   });
+  renderChartLegend(view, stLive, Math.max(0, view.start) + view.bars.length - 1);
   if (stLive && stLive.ok) {
     const a = Math.max(0, view.start);
     const b = a + view.bars.length;
@@ -1631,7 +1635,12 @@ export function showTip(e, klines) {
     const pack = getPatternPlan(klines, state.ticker);
     const gi = i + i0;
     const hit = pack && (pack.marks || []).find((mk) => mk.i === gi);
-    if (hit) {
+    const texts = pack && pack.signals ? pack.signals.filter((mk) => mk.i === gi).map((mk) => mk.text) : [];
+    if (texts.length) {
+      extra += '<br>形态仅观察 ' + texts.join('、') + '（参考 ' + px(k.c) + '）';
+    } else if (hit && hit.kind) {
+      extra += '<br>' + (pack.observeOnly ? '形态仅观察 ' : '形态开单 ') + markText(hit);
+    } else if (hit) {
       extra += '<br>' + (pack.observeOnly ? '形态仅观察 ' : '形态开单 ') +
         patternWording(hit.dir > 0 ? '做多' : '做空', pack.observeOnly) + ' · ' + hit.pattern.name +
         (pack.observeOnly ? '（参考 ' : '（开 ') + px(hit.entry) + ' / 损 ' + px(hit.sl) + ' / TP1 ' + px(hit.tp1) + ' / TP2 ' + px(hit.tp2) + '）' + (hit.overCost ? ' · 成本超限' : '');

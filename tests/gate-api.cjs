@@ -60,7 +60,7 @@ async function check(entry, host, mode, selected, futures = false) {
   }
   assert.equal(options.host, selected || host || 'api.gateio.ws');
   assert.equal(options.path, requestPath);
-  assert.equal(options.timeout, 15000);
+  assert.equal(options.timeout, entry === 'serve.js' ? 6000 : 15000);
   if (mode === 'html' || mode === 'timeout') {
     const error = entry === 'serve.js' ? output.body.message : output.result.content[0].text;
     if (mode === 'html') assert.ok(error.includes(selected || host || 'api.gateio.ws'));
@@ -223,6 +223,77 @@ async function check(entry, host, mode, selected, futures = false) {
     }))));
     assert.equal(responses, 5, 'MCP 5 次并发调用全部完成');
     assert.ok(peak <= 2 && peak >= 1, 'MCP 并发上限控制在 <= 2，实测 peak=' + peak);
+  }
+
+  // 4) 被拦的域名不拖住其它域名；连续失败后立即报错，不再逐个等超时
+  {
+    let handler;
+    const hits = [];
+    const hung = [];
+    const dependencies = {
+      './gate-api': config(),
+      https: {
+        get(opts, callback) {
+          hits.push(opts.host);
+          const req = new EventEmitter();
+          req.destroy = (err) => req.emit('error', err);
+          if (opts.host === 'api.gateio.ws') hung.push(req);
+          else setImmediate(() => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            callback(res);
+            res.emit('data', Buffer.from('[]'));
+            res.emit('end');
+          });
+          return req;
+        },
+      },
+      http: { createServer(fn) { handler = fn; return { on() {}, listen() {} }; } },
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'serve.js'), 'utf8'), {
+      require: (name) => dependencies[name] || require(name),
+      __dirname: root, Buffer, URL, setTimeout, clearTimeout,
+      process: { env: {}, stderr: { write() {} } },
+    });
+    const call = (limit, host) => new Promise((resolve) => {
+      let status;
+      handler({ method: 'GET', url: '/api/v4/futures/usdt/candlesticks?contract=ETH_USDT&interval=1m&limit=' + limit, headers: host ? { 'x-gate-api-host': host } : {} }, {
+        writeHead(s) { status = s; }, end(body) { resolve({ status, body: JSON.parse(body.toString()) }); },
+      });
+    });
+    const stuck = [1, 2, 3, 4, 5, 6].map((n) => call(n));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(hung.length, 3, '被拦域名占满自己的 3 个位置');
+    const started = Date.now();
+    assert.equal((await call(1, 'fx-api.gateio.ws')).status, 200);
+    assert.ok(Date.now() - started < 300, '其它域名不排在被拦域名后面');
+    hung.forEach((req) => req.emit('timeout'));
+    const failed = await Promise.all(stuck);
+    assert.ok(failed.every((r) => r.status === 502 && /超时/.test(r.body.message)));
+    assert.equal(hits.filter((h) => h === 'api.gateio.ws').length, 3, '排队中的请求直接报错，不再访问被拦域名');
+  }
+
+  // 5) 推送转发：上游接通后才应答浏览器，且应答值符合 RFC 6455 的示例，否则浏览器会拒绝连接
+  {
+    const on = {};
+    const up = Object.assign(new EventEmitter(), { setNoDelay() {}, write() {}, destroy() {} });
+    const dependencies = {
+      './gate-api': config(),
+      tls: { connect: () => up },
+      http: { createServer() { return { on(ev, fn) { on[ev] = fn; }, listen() {} }; } },
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'serve.js'), 'utf8'), {
+      require: (name) => dependencies[name] || require(name),
+      __dirname: root, Buffer, URL, setTimeout, clearTimeout,
+      process: { env: {}, stderr: { write() {} } },
+    });
+    let sent = '';
+    const socket = Object.assign(new EventEmitter(), { setTimeout() {}, setNoDelay() {}, write(d) { sent += d; }, end() {}, destroy() {} });
+    on.upgrade({ url: '/ws/tradfi', headers: { 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' } }, socket, Buffer.alloc(0));
+    assert.equal(sent, '', '上游没接通前不应答，页面才会继续轮询');
+    up.emit('data', Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n'));
+    assert.match(sent, /Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK\+xOo=/);
+    socket.emit('close');
   }
 
   console.log('PASS Gate REST configuration, proxy/MCP requests, cache, singleflight and rate limits');

@@ -1,5 +1,9 @@
 const SOURCE_KEY = 'gold-minute-api-host';
-const HOSTS = ['default', 'api.gateio.ws', 'www.gatenode.cash'];
+const HEALTH_KEY = 'gold-minute-api-health';
+const MAIN = 'api.gateio.ws';
+const PERP = 'fx-api.gateio.ws';
+const BACKUP = 'www.gatenode.cash';
+const HOSTS = ['default', MAIN, PERP, BACKUP];
 
 export function readApiSource() {
   try {
@@ -16,18 +20,31 @@ export function selectedApiSource() {
   return source;
 }
 
-// 永续 REST 支持浏览器 CORS（api.gateio.ws 返回 ACAO: *）；选择备用域名时仍走代理/桥接
-export function directFuturesHost() {
-  return source === 'default' || source === 'api.gateio.ws' ? 'api.gateio.ws' : null;
-}
+// host 为空表示服务端的 GATE_API_HOST
+const route = (kind, host) => ({ id: kind + ':' + host, kind, host, label: host || '服务默认域名' });
 
-// 客户端免 CORS 桥接（油猴脚本 / 扩展）目标主机
-export function bridgeApiHost() {
-  return source === 'default' ? 'api.gateio.ws' : source;
-}
-
-export function apiSourceHeaders() {
-  return source === 'default' ? {} : { 'X-Gate-API-Host': source };
+// 按先后顺序列出可走的线路。direct 浏览器直连，bridge 油猴脚本 / 扩展，proxy 本地服务转发。
+// 只有永续接口允许浏览器跨域直连；fx-api 只有永续数据；扩展的白名单不含 fx-api
+export function apiRoutes(path, hasBridge) {
+  const perp = path.startsWith('/api/v4/futures/');
+  const all = [];
+  const add = (kind, host) => {
+    if (kind === 'bridge' && (!hasBridge || host === PERP)) return;
+    if (kind === 'direct' && (!perp || host === BACKUP)) return;
+    if (host === PERP && !perp) return;
+    if (!all.some((r) => r.kind === kind && r.host === host)) all.push(route(kind, host));
+  };
+  // 手动选的域名永远排第一，连不上才轮到其它线路
+  if (source !== 'default') ['direct', 'bridge', 'proxy'].forEach((kind) => add(kind, source));
+  add('direct', MAIN);
+  add('direct', PERP);
+  add('bridge', MAIN);
+  add('proxy', '');
+  add('proxy', PERP);
+  add('proxy', MAIN);
+  add('bridge', BACKUP);
+  add('proxy', BACKUP);
+  return all;
 }
 
 export function bindApiSource(select, onError) {
@@ -38,6 +55,8 @@ export function bindApiSource(select, onError) {
     if (!HOSTS.includes(next) || next === source) return;
     try {
       localStorage.setItem(SOURCE_KEY, next);
+      // 手动切换要立即生效，不受之前的失败记录影响
+      localStorage.removeItem(HEALTH_KEY);
     } catch (_) {
       select.value = source;
       onError('无法保存行情域名，请允许浏览器使用本地存储后重试。');

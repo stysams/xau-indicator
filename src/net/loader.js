@@ -11,6 +11,9 @@ import { openLogTfs } from '../ui/pattern-log.js';
 import { banner, render, renderHeavy, renderQuote, scheduleChart } from '../view/panels.js';
 import { renderFastPanel } from '../view/trade-overlay.js';
 
+// 首次加载超过这个时间还没数据，先给出切换域名的入口，不等所有线路试完
+const SLOW_HINT_MS = 5000;
+
 const mainKey = () => state.tf + ':' + state.limit;
 
 // 报价栏的时段、昨收、日内高低等全部由已加载的 K 线推导，不请求报价接口
@@ -29,6 +32,9 @@ export async function loadMain(force) {
   state.inflight = true;
   const reqId = state.reqId;
   const key = mainKey();
+  const slowHint = setTimeout(() => {
+    if (reqId === state.reqId && !state.klines.length) banner('行情域名响应慢，正在自动尝试其它线路…', true, true);
+  }, SLOW_HINT_MS);
   try {
     const bars = await ensureBars(state.tf, state.limit, force === true);
     if (reqId !== state.reqId) return;
@@ -59,11 +65,13 @@ export async function loadMain(force) {
       file
         ? '不能用文件方式打开。请在本目录运行 node serve.js，再访问 http://127.0.0.1:8787'
         : ('行情读取失败：' + (e && e.message ? e.message : e)),
-      true
+      true,
+      !file
     );
     $('chartEmpty').textContent = state.tf === '10s' ? '没有拉到 10 秒 K 线' : '没有拉到 K 线';
     $('chartEmpty').style.display = 'grid';
   } finally {
+    clearTimeout(slowHint);
     if (reqId === state.reqId) {
       state.inflight = false;
       if (key !== mainKey()) loadMain();

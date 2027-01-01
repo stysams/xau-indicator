@@ -2,7 +2,7 @@ import { n } from '../core/format.js';
 import { bandArr, bollCore, macdOf, rsiSeries, vwapSeries } from '../core/math.js';
 import { buildAverageSeries } from '../indicators/moving-average.js';
 import { barsForChart, isLiveFollow, liveEndFor } from '../net/rest.js';
-import { $, LIVE_ANCHOR, MAX_VIEW_SLOTS, MIN_BARS, state } from '../state.js';
+import { $, LIVE_ANCHOR, MAX_VIEW_SLOTS, MIN_BARS, PAD, W, chartBox, state } from '../state.js';
 
 export const CHART_MAGNIFY_MIN = 0.7;
 export const CHART_MAGNIFY_MAX = 1.6;
@@ -45,6 +45,12 @@ export function maxViewCount(n) {
   return Math.max(loaded, Math.min(fitAll, MAX_VIEW_SLOTS, loaded * 3));
 }
 
+// 没有手动缩放时显示多少根：宽屏显示全部，窄屏按每根约 4 像素取最近一段
+export function defaultViewCount(n) {
+  if (!chartBox.narrow) return n;
+  return Math.min(n, Math.max(MIN_BARS, Math.round((W - PAD.l - PAD.r) / 4)));
+}
+
 export function chartXScale(view, left, right) {
   const start = Number(view && view.start) || 0;
   const count = Math.max(1, Number(view && view.count) || 1);
@@ -82,14 +88,15 @@ export function resetZoom() {
   state.chartScale = null;
 }
 
-export function chartSlice(klines) {
+// range 给定时取指定的一段（小窗用），否则取主图当前视窗
+export function chartSlice(klines, range) {
   const n = klines.length;
   if (!n) {
     return { start: 0, end: 0, count: 0, n: 0, bars: [], averageSeries: [], rsi: [], follow: true };
   }
-  let count = state.viewCount == null ? n : state.viewCount;
+  let count = range ? range.count : state.viewCount == null ? defaultViewCount(n) : state.viewCount;
   count = Math.min(maxViewCount(n), Math.max(MIN_BARS, Math.round(count)));
-  let end = (state.followLive || state.viewEnd == null) ? liveEndFor(n, count) : state.viewEnd;
+  let end = range ? range.end : (state.followLive || state.viewEnd == null) ? liveEndFor(n, count) : state.viewEnd;
   const maxEnd = n + count - 1;
   end = Math.min(maxEnd, Math.max(1, Math.round(end)));
   const start = end - count;

@@ -8,7 +8,7 @@ if (API_HOST.length > 253 || !API_HOST.split('.').every((label) =>
   throw new Error('GATE_API_HOST 仅接受主机名，例如 www.gatenode.cash；不要包含协议、端口或路径');
 }
 
-const PAGE_API_HOSTS = new Set(['api.gateio.ws', 'www.gatenode.cash']);
+const PAGE_API_HOSTS = new Set(['api.gateio.ws', 'fx-api.gateio.ws', 'www.gatenode.cash']);
 
 function pageApiHost(host) {
   if (host === undefined) return API_HOST;

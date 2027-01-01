@@ -68,10 +68,10 @@ function attach(wsUrl) {
 }
 
 /** 启动本地 serve.js 并等到能响应，返回 { proc, port, origin }。 */
-export async function startServer(port) {
+export async function startServer(port, env) {
   const p = port || 8899;
   const proc = spawn(process.execPath, ['serve.js'], {
-    env: Object.assign({}, process.env, { PORT: String(p) }),
+    env: Object.assign({}, process.env, { PORT: String(p) }, env),
     stdio: 'ignore',
   });
   const origin = 'http://127.0.0.1:' + p;
@@ -100,6 +100,7 @@ export async function openPage(opts) {
     ...(opts.userDataDir ? ['--user-data-dir=' + opts.userDataDir] : []),
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking',
+    ...(opts.args || []),
     `--remote-debugging-port=${port}`, '--window-size=1440,900', url,
   ], { stdio: 'ignore' });
 

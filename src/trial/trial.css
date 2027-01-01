@@ -1,0 +1,24 @@
+.trial { height: 100dvh; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; background: var(--bg); }
+.trial-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.trial-bar h1 { font-size: 15px; }
+.trial-group { display: flex; gap: 2px; }
+.trial-bar button {
+  border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--ink-2);
+  font: inherit; padding: 4px 9px; cursor: pointer;
+}
+.trial-bar button:hover { background: var(--accent-soft); }
+.trial-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.trial-bar button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.trial-info { display: flex; flex-wrap: wrap; gap: 2px 18px; min-height: 18px; color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; }
+.trial-info .is-bad { color: var(--red); }
+.trial-note { color: var(--ink-3); font-size: 12px; }
+.trial-stage { position: relative; flex: 1; min-height: 240px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); }
+#trialChart { position: absolute; inset: 0; z-index: 1; }
+/* 两层标注都不接收指针事件，拖动和缩放全部交给图表库 */
+#trialUnder, #trialOver { position: absolute; left: 0; top: 0; pointer-events: none; overflow: hidden; }
+#trialUnder { z-index: 0; }
+#trialOver { z-index: 2; }
+#trialTip {
+  position: absolute; z-index: 3; pointer-events: none; white-space: pre-line; padding: 6px 9px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg); font-size: 12px;
+}

@@ -25,6 +25,7 @@ export function defaultBiasW() {
 export function saveBiasPane() {
   try {
     localStorage.setItem(BIAS_KEY, JSON.stringify({
+      v: 2,
       w: state.biasW,
       collapsed: !!state.biasCollapsed,
     }));
@@ -110,7 +111,8 @@ export function bindBiasPane() {
     const raw = JSON.parse(localStorage.getItem(BIAS_KEY) || 'null');
     if (raw && typeof raw === 'object') {
       if (typeof raw.w === 'number' && isFinite(raw.w)) state.biasW = raw.w;
-      if (typeof raw.collapsed === 'boolean') state.biasCollapsed = raw.collapsed;
+      // 旧版默认展开，存下的「展开」不代表用户的选择，改为默认收起后不再沿用
+      if (raw.v === 2 && typeof raw.collapsed === 'boolean') state.biasCollapsed = raw.collapsed;
     }
   } catch (e) {}
   if (state.biasW == null) state.biasW = defaultBiasW();

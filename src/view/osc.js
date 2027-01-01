@@ -19,7 +19,10 @@ export function normalizeUsidxPaneHeight(value) {
   return Math.round(Math.min(USIDX_PANE_MAX, Math.max(USIDX_PANE_MIN, safe)));
 }
 
-export function oscLayout() {
+// 小窗里的图表很矮，副图压低，把高度留给 K 线
+const SMALL_H = 250;
+
+export function oscLayout(height = H) {
   const defs = OSC_PANES.filter((d) => !!state.ind[d.key]);
   const n = defs.length;
   const gap = n ? 8 : 0;
@@ -28,7 +31,7 @@ export function oscLayout() {
     key: d.key,
     h: d.key === 'usidx'
       ? normalizeUsidxPaneHeight(state.usidxPaneHeight)
-      : (shrink ? 56 : d.height),
+      : height < SMALL_H ? 38 : (shrink ? 56 : d.height),
     digits: d.digits || 2,
     title: typeof d.title === 'function' ? d.title() : (d.title || d.key.toUpperCase()),
     lo: d.lo,
@@ -37,7 +40,7 @@ export function oscLayout() {
   }));
   let used = 0;
   panes.forEach((p) => { used += gap + p.h; });
-  const plotH = H - PAD.t - PAD.b - used;
+  const plotH = height - PAD.t - PAD.b - used;
   const plotBottom = PAD.t + plotH;
   let top = plotBottom;
   panes.forEach((p) => {
@@ -78,7 +81,7 @@ export function drawMacdPane(svg, view, pane, x, nBars, bodyW) {
   drawOscSeparator(svg, pane);
   svg.appendChild(svgEl('line', {
     x1: PAD.l, x2: W - PAD.r, y1: yM(0), y2: yM(0),
-    stroke: 'rgba(15,35,34,.16)', 'stroke-width': '1',
+    stroke: 'var(--grid-strong)', 'stroke-width': '1',
   }));
   const gH = svgEl('g', {});
   view.macdHist.forEach((v, i) => {
@@ -107,8 +110,8 @@ export function drawMacdPane(svg, view, pane, x, nBars, bodyW) {
     path.setAttribute('id', id);
     svg.appendChild(path);
   }
-  polyM(view.macdDif, 'var(--accent)', '', 'ck-macd-dif');
-  polyM(view.macdDea, 'var(--accent-2)', '4 3', 'ck-macd-dea');
+  polyM(view.macdDif, 'var(--macd-dif)', '', 'ck-macd-dif');
+  polyM(view.macdDea, 'var(--macd-dea)', '', 'ck-macd-dea');
   const lab = svgEl('text', {
     x: PAD.l + 2, y: pane.top + 11,
     fill: 'var(--ink-3)', 'font-size': '10', 'font-family': 'var(--font)',
@@ -149,7 +152,7 @@ export function drawRsiPane(svg, view, pane, x, nBars) {
   [30, 50, 70].forEach((g) => {
     svg.appendChild(svgEl('line', {
       x1: PAD.l, x2: W - PAD.r, y1: yR(g), y2: yR(g),
-      stroke: 'rgba(15,35,34,.16)', 'stroke-width': '1',
+      stroke: 'var(--grid-strong)', 'stroke-width': '1',
       'stroke-dasharray': g === 50 ? '' : '3 3',
     }));
   });

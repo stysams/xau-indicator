@@ -109,6 +109,8 @@ try {
   assert.deepEqual(await run('(() => {const d = document.getElementById("research");return [d.offsetWidth,d.offsetHeight]})()'), [550, 400]);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, mobile: true, deviceScaleFactor: 1 });
   await sleep(150);
+  assert.equal(await run('document.getElementById("btnTopMore").offsetWidth > 0 && document.getElementById("btnResearch").offsetWidth'), 0);
+  await run('document.getElementById("btnTopMore").click();true');
   assert.ok(await run('document.getElementById("btnResearch").offsetWidth > 0'));
   assert.ok(await run('document.getElementById("rsTabs").scrollWidth <= document.getElementById("rsTabs").clientWidth'));
   for (const selector of ['#rsOverview', '#rsSessions', '#rsPatterns', '#rsFilters', '#rsCompare', '#rsWalk', '#rsExternal']) {

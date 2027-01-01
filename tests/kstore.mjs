@@ -12,13 +12,13 @@ let hold = false;
 globalThis.fetch = async (url) => {
   urls.push(url);
   if (hold) await new Promise((r) => { release = r; });
-  if (fail) return { ok: false, status: 500, json: async () => ({ label: 'ERR' }) };
+  if (fail) return { ok: false, status: 500, text: async () => JSON.stringify({ label: 'ERR' }) };
   const q = new URL(url, 'http://x').searchParams;
   const n = Number(q.get('limit'));
   const span = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '10s': 10 }[q.get('kline_type')];
   const end = Math.floor(NOW / span) * span;
   const list = Array.from({ length: n }, (_, i) => ({ t: String(end - (n - 1 - i) * span), o: '1', h: '2', l: '0.5', c: '1.5' }));
-  return { ok: true, status: 200, json: async () => ({ data: { list } }) };
+  return { ok: true, status: 200, text: async () => JSON.stringify({ data: { list } }) };
 };
 const reset = () => { state.mkt = 'xau'; state.reqId += 1; state.mtf = {}; state.barMeta = {}; state.wsOk = true; state.apiRetryAt = 0; urls.length = 0; };
 

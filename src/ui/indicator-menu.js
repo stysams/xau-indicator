@@ -108,11 +108,13 @@ export function parseHexColor(v) {
   return '';
 }
 
+const OLD_BOLL_COLORS = { 1: '#4a8f8d', 2: '#176c6b', 3: '#6b7d7c' };
+
 export function defaultBollStyle() {
   return {
-    1: { dash: true, line: '#4a8f8d', fill: '#4a8f8d', fillOn: false },
-    2: { dash: true, line: '#176c6b', fill: '#176c6b', fillOn: true },
-    3: { dash: true, line: '#6b7d7c', fill: '#6b7d7c', fillOn: false },
+    1: { dash: true, line: '#c9a35c', fill: '#c9a35c', fillOn: false },
+    2: { dash: false, line: '#d3902f', fill: '#d3902f', fillOn: true },
+    3: { dash: true, line: '#8a8fa0', fill: '#8a8fa0', fillOn: false },
   };
 }
 
@@ -122,12 +124,14 @@ export function readBollStyle(raw) {
   [1, 2, 3].forEach((n) => {
     const row = raw[n] || raw[String(n)];
     if (!row || typeof row !== 'object') return;
-    if (typeof row.dash === 'boolean') next[n].dash = row.dash;
     const line = parseHexColor(row.line);
     const fill = parseHexColor(row.fill);
+    if (typeof row.fillOn === 'boolean') next[n].fillOn = row.fillOn;
+    // 没改过颜色的旧记录存的是上一版默认色，跟着换成新默认样式
+    if (line === OLD_BOLL_COLORS[n] && fill === line) return;
+    if (typeof row.dash === 'boolean') next[n].dash = row.dash;
     if (line) next[n].line = line;
     if (fill) next[n].fill = fill;
-    if (typeof row.fillOn === 'boolean') next[n].fillOn = row.fillOn;
   });
   return next;
 }

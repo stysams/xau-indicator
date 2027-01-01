@@ -75,9 +75,8 @@ export function switchMarket(id) {
   disconnectWs();
   state.reqId += 1;
   state.inflight = false;
-  state.wsDirectFailed = false;
-  state.wsDirectRetryAt = 0;
   state.restRoute = '';
+  state.restHost = '';
   state.backoff = 1000;
   state.mkt = id;
   try { localStorage.setItem(MKT_KEY, id); } catch (e) {}
@@ -112,6 +111,34 @@ export function applyColor(mode) {
     x.setAttribute('aria-pressed', String(x.dataset.color === next));
   });
   try { localStorage.setItem(COLOR_KEY, next); } catch (e) {}
+}
+
+const THEME_KEY = 'gold-minute-theme';
+
+function applyTheme(mode) {
+  const dark = mode === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const next = dark ? '白天模式' : '黑夜模式';
+  $('btnTheme').setAttribute('aria-label', '切换到' + next);
+  $('btnTheme').title = '切换到' + next;
+  // 手机浏览器地址栏跟随页面底色
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  document.dispatchEvent(new Event('themechange'));
+}
+
+// 初始值由 gold-minute.html 开头的脚本在首次绘制前定好。没手动选过时跟随系统
+export function bindTheme() {
+  const now = () => document.documentElement.getAttribute('data-theme');
+  const saved = () => { try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; } };
+  applyTheme(now());
+  $('btnTheme').addEventListener('click', () => {
+    const next = now() === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    if (!saved()) applyTheme(e.matches ? 'dark' : 'light');
+  });
 }
 
 export function zoomAt(clientX, factor) {

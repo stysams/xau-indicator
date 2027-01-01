@@ -1,19 +1,22 @@
 import { n } from '../core/format.js';
-import { LIVE_ANCHOR, mkt, state, streamTfs } from '../state.js';
-import { apiSourceHeaders, bridgeApiHost, directFuturesHost } from './source.js';
+import { liveAnchor, mkt, state, streamTfs } from '../state.js';
+import { failureSummary, resetRoutes, routeFailed, routeWorked, usableRoutes } from './routes.js';
+import { apiRoutes } from './source.js';
 
 // 全站请求共用一条队列：首屏要拉多个周期，同时发出会触发 Gate 限流（429），一旦触发要停 8 秒
 const MAX_ACTIVE = 2;
 const SPACING_MS = 250;
-const FALLBACK_COOLDOWN_MS = 60000;
-const BRIDGE_TIMEOUT_MS = 15000;
+const DIRECT_TIMEOUT_MS = 6000;
+// 等这么久还没回应，就当作域名被拦，同时试下一条线路
+const PATIENCE_MS = 5000;
+const BRIDGE_TIMEOUT_MS = 8000;
+const PROXY_TIMEOUT_MS = 20000;
+const BODY_TIMEOUT_MS = 15000;
 const waiting = [];
 let active = 0;
 let lastStart = 0;
 let timer = 0;
 
-let futuresDirectFallbackUntil = 0;
-let bridgeFallbackUntil = 0;
 let bridgeAnnounced = false;
 let bridgeSeq = 0;
 const bridgePending = new Map();
@@ -25,7 +28,6 @@ function initBridgeListener() {
     const msg = ev.data;
     if (msg.type === 'GATE_DIRECT_READY') {
       bridgeAnnounced = true;
-      bridgeFallbackUntil = 0;
       return;
     }
     if (msg.type === 'GATE_DIRECT_RES' && msg.id && bridgePending.has(msg.id)) {
@@ -55,10 +57,10 @@ export function hasDirectBridge() {
 }
 
 export function resetRestRoutes() {
-  futuresDirectFallbackUntil = 0;
-  bridgeFallbackUntil = 0;
+  resetRoutes();
   bridgeAnnounced = false;
   state.restRoute = '';
+  state.restHost = '';
 }
 
 function callDirectBridge(url) {
@@ -124,8 +126,37 @@ function rateLimitError(waitSec) {
   return err;
 }
 
-function checkApiError(ok, status, data) {
-  if (!ok || (data && !Array.isArray(data) && data.label)) {
+// 换一条线路再试的错误：连不上、超时、被拦成网页、上游 5xx
+function lineError(reason) {
+  const err = new Error(reason);
+  err.fallback = true;
+  return err;
+}
+
+const BLOCKED_STATUS = [403, 407, 451];
+
+function readBody(status, text) {
+  if (status === 429) {
+    state.apiRetryAt = Date.now() + 8000;
+    throw rateLimitError();
+  }
+  let data;
+  try { data = JSON.parse(text); }
+  catch (e) { throw lineError(status === 200 ? '返回网站验证页' : '返回非行情内容（HTTP ' + status + '）'); }
+  const label = data && !Array.isArray(data) && data.label;
+  // UPSTREAM 是本地服务连不上上游；INVALID_API_HOST 是旧版本地服务还不认识这个域名
+  if (label === 'UPSTREAM' || label === 'INVALID_API_HOST') {
+    const why = String(data.message || '');
+    throw lineError(/非 JSON/.test(why) ? '返回网站验证页' : /超时|TIMEDOUT/.test(why) ? '连接超时' : label === 'UPSTREAM' ? '连接失败' : '需重启本地服务后才能使用');
+  }
+  if (BLOCKED_STATUS.includes(status)) throw lineError('拒绝访问（HTTP ' + status + '）');
+  if (status >= 500) {
+    // 域名是通的，只是这次出错：换一条试，但不停用它
+    const err = lineError('服务器出错（HTTP ' + status + '）');
+    err.reachable = true;
+    throw err;
+  }
+  if (status < 200 || status >= 300 || label) {
     const err = new Error((data && (data.message || data.label)) || ('HTTP ' + status));
     err.apiError = true;
     throw err;
@@ -133,104 +164,97 @@ function checkApiError(ok, status, data) {
   return data;
 }
 
-async function fetchDirectFutures(host, path) {
-  let res;
+// 被拦的域名常常既不成功也不报错，必须自己限时，否则会一直占着请求队列
+async function fetchText(url, headers, headMs, cancel) {
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  cancel.addEventListener('abort', stop);
+  let t = setTimeout(stop, headMs);
   try {
-    res = await fetch('https://' + host + path, { headers: { Accept: 'application/json' } });
+    const res = await fetch(url, { headers: { Accept: 'application/json', ...headers }, signal: ctl.signal });
+    clearTimeout(t);
+    t = setTimeout(stop, BODY_TIMEOUT_MS);
+    return { status: res.status, text: await res.text() };
   } catch (e) {
-    const err = new Error(e && e.message ? e.message : '直连请求失败');
-    err.fallback = true;
-    throw err;
+    throw lineError(ctl.signal.aborted ? '连接超时' : '连接失败');
+  } finally {
+    clearTimeout(t);
+    cancel.removeEventListener('abort', stop);
   }
-  if (res.status === 429) {
-    state.restRoute = 'direct';
-    state.apiRetryAt = Date.now() + 8000;
-    throw rateLimitError();
-  }
-  let data = null;
-  try { data = await res.json(); }
-  catch (e) {
-    const err = new Error('上游返回非 JSON');
-    err.fallback = true;
-    throw err;
-  }
-  state.restRoute = 'direct';
-  return checkApiError(res.ok, res.status, data);
 }
 
-async function fetchViaBridge(host, path) {
-  const res = await callDirectBridge('https://' + host + path);
-  if (!res || res.transportError || !res.status) {
-    const err = new Error((res && res.error) || '桥接请求失败');
-    err.fallback = true;
-    throw err;
+async function requestVia(route, path, cancel) {
+  if (route.kind === 'direct') {
+    return fetchText('https://' + route.host + path, {}, DIRECT_TIMEOUT_MS, cancel);
   }
-  if (res.status === 429) {
-    state.restRoute = 'bridge';
-    state.apiRetryAt = Date.now() + 8000;
-    throw rateLimitError();
+  if (route.kind === 'bridge') {
+    const res = await callDirectBridge('https://' + route.host + path);
+    if (!res || res.transportError || !res.status) throw lineError(res && res.error === 'timeout' ? '连接超时' : '连接失败');
+    return res;
   }
-  let data = null;
-  try { data = JSON.parse(res.text); }
-  catch (e) {
-    const err = new Error('上游返回非 JSON');
-    err.fallback = true;
-    throw err;
-  }
-  state.restRoute = 'bridge';
-  return checkApiError(res.status >= 200 && res.status < 300, res.status, data);
+  return fetchText(path, route.host ? { 'X-Gate-API-Host': route.host } : {}, PROXY_TIMEOUT_MS, cancel);
 }
 
-async function fetchViaProxy(path) {
-  const res = await fetch(path, { headers: { Accept: 'application/json', ...apiSourceHeaders() } });
-  state.restRoute = 'proxy';
-  if (res.status === 429) {
-    state.apiRetryAt = Date.now() + 8000;
-    throw rateLimitError();
-  }
-  let data = null;
-  try { data = await res.json(); }
-  catch (e) { throw new Error('上游返回非 JSON'); }
-  return checkApiError(res.ok, res.status, data);
+// 按顺序试每条线路：连不上立刻换下一条；迟迟没回应就同时试下一条，谁先通用谁。
+// 接口本身的报错和限流不换线
+function raceRoutes(routes, path) {
+  return new Promise((resolve, reject) => {
+    const cancel = new AbortController();
+    const waiting = new Set();
+    let next = 0;
+    let timer = 0;
+    let settled = false;
+    let lastReason = '';
+    const finish = (fn, value) => {
+      settled = true;
+      clearTimeout(timer);
+      cancel.abort();
+      fn(value);
+    };
+    const startNext = () => {
+      clearTimeout(timer);
+      if (next >= routes.length) {
+        if (!waiting.size) finish(resolve, { reason: lastReason });
+        return;
+      }
+      const index = next++;
+      const route = routes[index];
+      waiting.add(index);
+      timer = setTimeout(startNext, PATIENCE_MS);
+      requestVia(route, path, cancel.signal).then((res) => {
+        if (settled) return;
+        const data = readBody(res.status, res.text);
+        routeWorked(route);
+        // 排在前面却还没回应的线路先绕开，后面的请求不用再等它
+        waiting.forEach((i) => { if (i < index) routeFailed(routes[i], '响应过慢'); });
+        state.restRoute = route.kind;
+        state.restHost = route.host;
+        finish(resolve, { data });
+      }).catch((err) => {
+        if (settled) return;
+        waiting.delete(index);
+        if (!err.fallback) { finish(reject, err); return; }
+        lastReason = route.label + ' ' + err.message;
+        if (!err.reachable) routeFailed(route, err.message);
+        startNext();
+      });
+    };
+    startNext();
+  });
 }
 
 async function requestJson(path) {
   const now = Date.now();
   if (state.apiRetryAt && now < state.apiRetryAt) {
-    const wait = Math.ceil((state.apiRetryAt - now) / 1000);
-    throw rateLimitError(wait);
+    throw rateLimitError(Math.ceil((state.apiRetryAt - now) / 1000));
   }
-
-  // 1) 永续 REST 优先由浏览器原生直连（走访问者自己的公网 IP，零服务器占用）
-  if (path.startsWith('/api/v4/futures/')) {
-    const host = directFuturesHost();
-    if (host && now >= futuresDirectFallbackUntil) {
-      try {
-        return await fetchDirectFutures(host, path);
-      } catch (err) {
-        if (err && (err.rateLimited || err.apiError)) throw err;
-        futuresDirectFallbackUntil = Date.now() + FALLBACK_COOLDOWN_MS;
-      }
-    }
-  }
-
-  // 2) TradFi（以及永续直连受阻时）优先走客户端免 CORS 桥接（油猴脚本 / 扩展，走客户自己 IP）
-  if ((path.startsWith('/api/v4/tradfi/') || path.startsWith('/api/v4/futures/')) &&
-      hasDirectBridge() && Date.now() >= bridgeFallbackUntil) {
-    const host = bridgeApiHost();
-    if (host) {
-      try {
-        return await fetchViaBridge(host, path);
-      } catch (err) {
-        if (err && err.rateLimited) throw err;
-        if (err && !err.fallback) throw err;
-        bridgeFallbackUntil = Date.now() + FALLBACK_COOLDOWN_MS;
-      }
-    }
-  }
-
-  // 3) 兜底：走中心服务器代理（带 Singleflight 合并与共享缓存）
-  return fetchViaProxy(path);
+  const routes = apiRoutes(path, hasDirectBridge());
+  const usable = usableRoutes(routes, now);
+  const out = usable.length ? await raceRoutes(usable, path) : {};
+  if ('data' in out) return out.data;
+  const err = new Error('所有行情域名都连不上。' + (failureSummary(routes) || out.reason));
+  err.allBlocked = true;
+  throw err;
 }
 
 export function parseTicker(raw) {
@@ -315,7 +339,7 @@ export function barsForChart() {
 
 export function liveEndFor(n, count) {
   if (!n || !count) return count || 0;
-  return n - 1 + count * (1 - LIVE_ANCHOR);
+  return n - 1 + count * (1 - liveAnchor());
 }
 
 export function isLiveFollow(end, n, count) {

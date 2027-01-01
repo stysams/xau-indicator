@@ -1,12 +1,26 @@
 import { $, state } from '../state.js';
 
 export const PATTERN_POS_KEY = 'gold-minute-pattern-pos';
+const FOLD_KEY = 'gold-minute-pattern-fold-mobile';
+// 手机右下角有「浮窗」按钮：收起时与它同一行靠左，展开时停在它上方
+const FAB_H = 84, FAB_BOTTOM = 18;
 const PAD = 8;
 const compact = () => window.matchMedia('(max-width: 768px)').matches;
 const sizeKey = (mobile) => 'gold-minute-pattern-size' + (mobile ? '-mobile' : '');
+const posKey = (mobile) => PATTERN_POS_KEY + (mobile ? '-mobile' : '');
 const variable = (mobile, dim) => '--pat-' + (mobile ? 'mobile-' : '') + dim;
 const clamp = (value, min, max) => Math.round(Math.min(max, Math.max(min, value)));
 let foldedAt = null;
+// 手机与桌面各记各的位置
+let mobilePos = null;
+
+function readPos(mobile) {
+  try {
+    const pos = JSON.parse(localStorage.getItem(posKey(mobile)));
+    if (Number.isFinite(pos?.x) && Number.isFinite(pos?.y)) return { x: pos.x, y: pos.y };
+  } catch { /* 使用默认位置 */ }
+  return null;
+}
 
 function setSize(box, mobile, size) {
   for (const dim of ['width', 'height']) {
@@ -17,10 +31,13 @@ function setSize(box, mobile, size) {
 }
 
 export function loadPatternPos() {
-  try {
-    const pos = JSON.parse(localStorage.getItem(PATTERN_POS_KEY));
-    if (Number.isFinite(pos?.x) && Number.isFinite(pos?.y)) state.patternPos = { x: pos.x, y: pos.y };
-  } catch { /* 使用默认位置 */ }
+  state.patternPos = readPos(false);
+  mobilePos = readPos(true);
+  // 手机屏幕小，首次打开只露出标题栏，之后记住收起或展开
+  if (compact()) {
+    state.patternCollapsed = true;
+    try { state.patternCollapsed = localStorage.getItem(FOLD_KEY) !== '0'; } catch { /* 保持收起 */ }
+  }
   for (const mobile of [false, true]) {
     try {
       const size = JSON.parse(localStorage.getItem(sizeKey(mobile)));
@@ -32,9 +49,11 @@ export function loadPatternPos() {
 }
 
 export function savePatternPos() {
+  const mobile = compact();
+  const pos = mobile ? mobilePos : state.patternPos;
   try {
-    if (!state.patternPos) localStorage.removeItem(PATTERN_POS_KEY);
-    else localStorage.setItem(PATTERN_POS_KEY, JSON.stringify(state.patternPos));
+    if (!pos) localStorage.removeItem(posKey(mobile));
+    else localStorage.setItem(posKey(mobile), JSON.stringify(pos));
   } catch (e) {}
 }
 
@@ -56,6 +75,8 @@ export function clampPatternPos(x, y) {
 
 export function defaultPatternPos() {
   const box = $('patternBox');
+  const root = document.documentElement;
+  if (compact()) return clampPatternPos(PAD, root.clientHeight - (state.patternCollapsed ? FAB_BOTTOM : FAB_H) - box.offsetHeight);
   const r = document.querySelector('.chart-wrap')?.getBoundingClientRect();
   const right = r ? r.right - 74 : document.documentElement.clientWidth - 16;
   const bottom = r ? r.bottom - 28 : document.documentElement.clientHeight - 16;
@@ -65,22 +86,19 @@ export function defaultPatternPos() {
 export function applyPatternPos(persist) {
   const box = $('patternBox');
   if (!box || box.hidden) return;
-  if (compact()) {
-    box.style.removeProperty('left');
-    box.style.removeProperty('top');
-  } else {
-    // 窗口暂时变小时只约束显示坐标，保留原来的桌面布局。
-    const pos = state.patternPos || (state.patternCollapsed && foldedAt);
-    const next = pos ? clampPatternPos(pos.x, pos.y) : defaultPatternPos();
-    box.style.left = next.x + 'px';
-    box.style.top = next.y + 'px';
-  }
+  // 窗口暂时变小时只约束显示坐标，保留原来的布局。
+  const pos = compact() ? mobilePos : state.patternPos || (state.patternCollapsed && foldedAt);
+  const next = pos ? clampPatternPos(pos.x, pos.y) : defaultPatternPos();
+  box.style.left = next.x + 'px';
+  box.style.top = next.y + 'px';
   box.classList.add('is-placed');
   if (persist) savePatternPos();
 }
 
 export function setPatternPos(x, y, persist) {
-  state.patternPos = clampPatternPos(x, y);
+  const next = clampPatternPos(x, y);
+  if (compact()) mobilePos = next;
+  else state.patternPos = next;
   applyPatternPos(persist);
 }
 
@@ -100,16 +118,12 @@ function initialBounds(box, edge) {
   const mobile = compact();
   const root = document.documentElement;
   const style = getComputedStyle(box);
-  const container = box.parentElement;
-  const parentStyle = getComputedStyle(container);
-  const available = container.clientWidth - parseFloat(parentStyle.paddingLeft) - parseFloat(parentStyle.paddingRight);
   return {
     rect, edge, mobile,
     minW: parseFloat(style.getPropertyValue('--pat-min-width')),
     minH: parseFloat(style.getPropertyValue('--pat-min-height')),
-    maxW: mobile ? available : (edge.includes('w') ? rect.right - PAD : root.clientWidth - rect.left - PAD),
-    maxH: mobile ? root.clientHeight - 2 * PAD :
-      (edge.includes('n') ? rect.bottom - PAD : root.clientHeight - rect.top - PAD),
+    maxW: edge.includes('w') ? rect.right - PAD : root.clientWidth - rect.left - PAD,
+    maxH: edge.includes('n') ? rect.bottom - PAD : root.clientHeight - rect.top - PAD,
   };
 }
 
@@ -122,13 +136,13 @@ function resize(box, start, dx, dy) {
   start.size = { width, height };
   setSize(box, mobile, start.size);
   // 从上边或左边缩放时固定对边，禁止行情重绘把面板移回默认角落。
-  if (!mobile) setPatternPos(left ? rect.right - width : rect.left, top ? rect.bottom - height : rect.top, false);
+  setPatternPos(left ? rect.right - width : rect.left, top ? rect.bottom - height : rect.top, false);
   $('patSizeHint').textContent = width + ' × ' + height;
 }
 
 function finish(drag) {
   if (drag.size) saveSize(drag.mobile, drag.size);
-  if (!drag.mobile) savePatternPos();
+  savePatternPos();
 }
 
 function endDrag(e) {
@@ -145,7 +159,7 @@ function endDrag(e) {
 function bindHandle(box, handle, edge) {
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || state.patternDrag || !e.isPrimary) return;
-    if (edge ? state.patternCollapsed : compact() || e.target.closest('button')) return;
+    if (edge ? state.patternCollapsed : e.target.closest('button')) return;
     e.preventDefault();
     const drag = initialBounds(box, edge);
     state.patternDrag = Object.assign(drag, { id: e.pointerId, handle, x: e.clientX, y: e.clientY });
@@ -174,14 +188,16 @@ export function bindPatternLayout() {
     const mobile = compact();
     setSize(box, mobile, null);
     saveSize(mobile, null);
-    if (!mobile) state.patternPos = foldedAt = null;
-    applyPatternPos(!mobile);
+    if (mobile) mobilePos = null;
+    else state.patternPos = foldedAt = null;
+    applyPatternPos(true);
   };
   $('btnPatternResetLayout').addEventListener('click', reset);
   $('btnPatternFold').addEventListener('click', () => {
     if (state.patternDrag) return;
     foldedAt = !state.patternCollapsed && !compact() ? { x: box.offsetLeft, y: box.offsetTop } : null;
     state.patternCollapsed = !state.patternCollapsed;
+    if (compact()) try { localStorage.setItem(FOLD_KEY, state.patternCollapsed ? '1' : '0'); } catch { /* 仅在当前页生效 */ }
     syncPatternFoldUi();
     applyPatternPos(false);
   });

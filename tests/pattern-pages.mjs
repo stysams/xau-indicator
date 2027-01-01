@@ -133,7 +133,8 @@ try {
   assert.equal((await bounds()).width, moved.width - 10);
   await viewport(390, 800, true);
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
-  await run('document.getElementById("patternBox").scrollIntoView({ block: "center", behavior: "instant" })');
+  const wide = await bounds();
+  assert.ok(wide.left >= 0 && wide.right <= 390 && wide.bottom <= 800 - 76);
   const grip = await bounds('#patSizeGrip');
   const touch = (type, dx = 0, dy = 0) => page.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' ? [] : [{ x: grip.right - 12 + dx, y: grip.bottom - 12 + dy }],
@@ -143,7 +144,8 @@ try {
   await touch('touchEnd');
   const mobile = await bounds();
   assert.equal(mobile.width, 320);
-  assert.equal(mobile.height, 556);
+  assert.equal(mobile.height, wide.height + 70);
+  assert.equal(mobile.top, wide.top);
   await viewport(320, 650, true);
   assert.ok((await bounds()).right <= 320, '窄屏不得溢出');
   await viewport(1440, 900);

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-color="us">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>K 线试验页 · Lightweight Charts</title>
+<script>
+try {
+  var savedColor = localStorage.getItem('gold-minute-color');
+  if (savedColor === 'cn' || savedColor === 'us') document.documentElement.setAttribute('data-color', savedColor);
+} catch (e) {}
+</script>
+<link rel="stylesheet" href="src/style.css">
+<link rel="stylesheet" href="src/trial/trial.css">
+</head>
+<body>
+  <main class="trial">
+    <header class="trial-bar">
+      <h1>K 线试验页</h1>
+      <div class="trial-group" id="trialMkt" role="group" aria-label="品种"></div>
+      <div class="trial-group" id="trialTf" role="group" aria-label="周期"></div>
+      <div class="trial-group" id="trialMode" role="group" aria-label="形态开单档位"></div>
+      <button type="button" id="trialReset">回到最新</button>
+      <a href="gold-minute.html" target="_blank" rel="noopener">打开原页面对比</a>
+    </header>
+    <p class="trial-info"><span id="trialOhlc"></span><span id="trialPlan"></span><span id="trialStatus" role="status"></span></p>
+    <div class="trial-stage" id="trialStage">
+      <svg id="trialUnder" aria-hidden="true"></svg>
+      <div id="trialChart"></div>
+      <svg id="trialOver" aria-hidden="true"></svg>
+      <div id="trialTip" hidden></div>
+    </div>
+    <p class="trial-note">只读试验：不保存设置，不写点位记录。滚轮缩放，左键拖动平移，拖动右侧价格轴拉伸，双击价格轴恢复自动。</p>
+  </main>
+  <script src="vendor/lightweight-charts/lightweight-charts.standalone.production.js"></script>
+  <script type="module" src="src/trial/main.js"></script>
+</body>
+</html>

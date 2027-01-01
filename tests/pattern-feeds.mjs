@@ -27,7 +27,7 @@ let release;
 globalThis.fetch = async (url) => {
   requests.push(url);
   await new Promise((resolve) => { release = resolve; });
-  return { ok: true, status: 200, json: async () => ({ data: { list: [candle(minute, 100)] } }) };
+  return { ok: true, status: 200, text: async () => JSON.stringify({ data: { list: [candle(minute, 100)] } }) };
 };
 async function waitForRequest() {
   for (let i = 0; i < 100 && !release; i++) await new Promise((resolve) => setTimeout(resolve, 10));

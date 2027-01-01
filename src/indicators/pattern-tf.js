@@ -5,7 +5,7 @@ import { MTF_LIMIT, mkt, state } from '../state.js';
 import { NOW_TF_LABEL } from './pattern-now.js';
 import { KC_HTF, KC_HTF_BARS } from './pattern-kc.js';
 import { computePatternPlan, kcHtfBars, kcKey, liveOrder, normalizePatternMode, panelAtrMult } from './pattern.js';
-import { patternObserveOnly } from './pattern-status.js';
+import { markText, patternObserveOnly } from './pattern-status.js';
 
 // 收盘确认后多久内算新信号：面板上高亮，1 分图上响一声
 export const FRESH_MS = 10 * 60000;
@@ -41,7 +41,7 @@ function planOn(tf, bars, ticker, now, mode, opts) {
 }
 
 // 不切图读取某个大周期的计划，用推送维护的 K 线计算，设置与切到那张图时相同；没有 1h 规则的品种 1h 返回 null。
-// 仅适用于黄金一分钟的档位，大周期对照采用经典档；KC 档各周期都能算，对照也用 KC。
+// 仅适用于黄金一分钟的档位，大周期对照采用经典档；KC 与指标 1 / 2 / 3 各周期都能算，对照用同一档。
 export function getTfSignal(tf, ticker) {
   const h1 = tf === '1h';
   if (h1 && !mkt().patternH1) return null;
@@ -85,22 +85,28 @@ export function tfSignalView(tf, plan, nowMs, loaded) {
   const side = (dir) => (row.observe ? (dir > 0 ? '偏多' : '偏空') : (dir > 0 ? '做多' : '做空'));
   if (loaded === false || !plan.ok || plan.h1Ready === false) return { ...row, side: '加载中' };
   const o = plan.liveActive || plan.active;
+  // 最近一条是持仓期间的提醒时，同样高亮，内容写在悬停提示里
+  const note = (plan.marks || []).at(-1);
+  const noteAt = note && note.kind ? note.t * 1000 + tfSpanMs(tf) : 0;
+  const noteFresh = noteAt > 0 && nowMs - noteAt < FRESH_MS;
+  const noteTitle = noteAt ? '北京时间 ' + bjStamp(noteAt) + ' ' + markText(note) : '';
   if (!o) return plan.forming ? { ...row, side: '预备' + side(plan.forming.dir), title: plan.forming.name + '，K 线收盘才确认' } : row;
   const at = o.t * 1000 + tfSpanMs(tf);
   const title = o.pattern.name + '，北京时间 ' + bjStamp(at) + ' 收盘确认，' + (row.observe ? '未通过回测检验，仅观察' : '已通过回测检验') +
-    '\n入场 ' + px(o.entry) + ' | 止损 ' + px(o.sl) + (o.breakeven ? '（保本）' : '') + ' | TP1 ' + px(o.tp1) + (o.hitTp1 ? '（已触）' : '') + ' | TP2 ' + px(o.tp2);
+    '\n入场 ' + px(o.entry) + (o.sl == null ? '' : ' | 止损 ' + px(o.sl) + (o.breakeven ? '（保本）' : '') + ' | TP1 ' + px(o.tp1) + (o.hitTp1 ? '（已触）' : '') + ' | TP2 ' + px(o.tp2)) +
+    (noteTitle ? '\n' + noteTitle : '');
   if (o.status !== 'open') return { ...row, side: ENDED[o.status] || '已离场', title: title };
   return {
     ...row,
     dir: o.dir,
     side: side(o.dir),
-    fresh: nowMs - at < FRESH_MS,
+    fresh: nowMs - at < FRESH_MS || noteFresh,
     levels: { entry: px(o.entry), sl: px(o.sl), tp1: px(o.tp1), hitTp1: !!o.hitTp1, breakeven: !!o.breakeven },
     title: title,
   };
 }
 
-// 该周期最近一次开单的时间；没有时为 0
+// 该周期最近一次信号的时间，含持仓期间的提醒；没有时为 0
 export function lastSignalAt(plan) {
   const m = plan && plan.ok && plan.marks[plan.marks.length - 1];
   return m ? m.t : 0;

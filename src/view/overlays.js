@@ -4,8 +4,9 @@ import { fibNear, fibRatioText } from '../indicators/fib.js';
 import { levelLabel, levelTitle } from '../indicators/pattern-level.js';
 import { orderRangeView } from '../indicators/pattern-range.js';
 import { patSrTitle } from '../indicators/pattern-sr.js';
-import { patternWording } from '../indicators/pattern-status.js';
-import { PAD } from '../state.js';
+import { markPill, markText, patternWording } from '../indicators/pattern-status.js';
+import { ZB_LABEL } from '../indicators/pattern-zb.js';
+import { PAD, W, chartBox } from '../state.js';
 import { svgEl } from './svg.js';
 
 // 按水平视窗 [xMin, xMax] 对真实 K 线坐标线段做线性裁剪，
@@ -47,7 +48,7 @@ function indexBoundsForX(xIndex, xMin, xMax) {
 
 export function drawPbSetup(svg, pack, xIndex, y, xRight) {
   if (!pack || pack.hide || pack.status === 'none' || !pack.points || !pack.points.length) return;
-  const rightBound = xRight != null ? xRight : (960 - PAD.r);
+  const rightBound = xRight != null ? xRight : (W - PAD.r);
   const color = pack.dir > 0 ? 'var(--up)' : 'var(--down)';
   const op = pack.status === 'trigger' ? '.95' : (pack.status === 'watch' ? '.82' : '.42');
   const dash = pack.status === 'trigger' ? '' : '5 4';
@@ -123,7 +124,7 @@ export function drawPbSetup(svg, pack, xIndex, y, xRight) {
 
 export function drawTrapSetup(svg, pack, xIndex, y, xRight) {
   if (!pack || pack.hide || pack.status === 'none' || pack.level == null) return;
-  const rightBound = xRight != null ? xRight : (960 - PAD.r);
+  const rightBound = xRight != null ? xRight : (W - PAD.r);
   const color = pack.dir > 0 ? 'var(--up)' : 'var(--down)';
   const op = pack.status === 'trigger' ? '.95' : (pack.status === 'watch' ? '.82' : '.42');
   const dash = pack.status === 'trigger' ? '' : '5 4';
@@ -778,7 +779,7 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
 
   // 1. 先计算触发形态 K 线上的 Buy / Sell 气泡位置，避开覆盖范围内所有相邻 K 线
   const marksLayout = [];
-  (pack.marks || []).forEach((mk) => {
+  (pack.signals || pack.marks || []).forEach((mk) => {
     const vi = mk.i - i0;
     if (vi < 0 || vi >= nVis) return;
     const cb = candleBoxes[vi];
@@ -800,12 +801,19 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
       }
     }
 
-    let belowSide = isLong;
+    let belowSide = mk.below != null ? mk.below : isLong;
     let pillTop = belowSide
       ? (spanBot + tipH + gap)
       : (spanTop - tipH - pillH - gap);
 
-    for (let j = 0; j < occupiedBoxes.length; j++) {
+    // 指标 1 / 2 / 3 的信号较密：真正压到已有气泡才外移，让每个标记贴近自己的 K 线
+    for (let guard = 0; mk.text && guard < occupiedBoxes.length; guard++) {
+      const hit = occupiedBoxes.find((ob) => ob.x2 >= xc - pillW / 2 - 2 && ob.x1 <= xc + pillW / 2 + 2 &&
+        ob.y2 > pillTop - (belowSide ? tipH : 0) - 1 && ob.y1 < pillTop + pillH + (belowSide ? 0 : tipH) + 1);
+      if (!hit) break;
+      pillTop = belowSide ? hit.y2 + tipH + 2 : hit.y1 - tipH - pillH - 2;
+    }
+    for (let j = 0; j < occupiedBoxes.length && !mk.text; j++) {
       const ob = occupiedBoxes[j];
       if (ob.kind === 'mark' && ob.belowSide === belowSide &&
           ob.x2 >= xc - pillW / 2 - 2 && ob.x1 <= xc + pillW / 2 + 2) {
@@ -874,25 +882,25 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
     const rawLines = [
       {
         key: 'sl', price: active.sl, yy: ySl,
-        color: active.breakeven ? '#15803d' : '#dc2626',
+        color: active.breakeven ? 'var(--ord-tp1)' : 'var(--ord-sl)',
         dash: '', w: '1.35',
         lab: (active.breakeven ? (pack.mode === 'kc' ? '移动止损(' : '保本止损(') : '止损(') + px(active.sl) + ')',
       },
       {
         key: 'entry', price: active.entry, yy: yEntry,
-        color: '#b45309',
+        color: 'var(--ord-entry)',
         dash: '', w: '1.85',
         lab: (pack.observeOnly ? '参考(' : '入场(') + px(active.entry) + ')',
       },
       {
         key: 'tp1', price: active.tp1, yy: yTp1,
-        color: '#15803d',
+        color: 'var(--ord-tp1)',
         dash: '', w: '1.45',
         lab: 'TP1(' + px(active.tp1) + ')' + (active.hitTp1 ? ' ✓' : ''),
       },
       {
         key: 'tp2', price: active.tp2, yy: yTp2,
-        color: '#166534',
+        color: 'var(--ord-tp2)',
         dash: '', w: '1.25',
         lab: 'TP2(' + px(active.tp2) + ')',
       },
@@ -1116,7 +1124,7 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
           candleBoxes.some((c) => boxesOverlap(hBox, { x1: c.x1, y1: c.yTop, x2: c.x2, y2: c.yBot }, 0));
         if (!blocked) {
           occupiedBoxes.push(hBox);
-          hitMarks.push({ text: hitText, x: cb.xc, y: hy, color: '#15803d', box: hBox });
+          hitMarks.push({ text: hitText, x: cb.xc, y: hy, color: 'var(--ord-tp1)', box: hBox });
         }
       }
     }
@@ -1149,7 +1157,7 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
         candleBoxes.some((c) => boxesOverlap(hBox, { x1: c.x1, y1: c.yTop, x2: c.x2, y2: c.yBot }, 0));
       if (!blocked) {
         occupiedBoxes.push(hBox);
-        hitMarks.push({ text: hitText, x: cb.xc, y: hy, color: '#15803d', box: hBox });
+        hitMarks.push({ text: hitText, x: cb.xc, y: hy, color: 'var(--ord-tp1)', box: hBox });
       }
     }
   }
@@ -1163,6 +1171,48 @@ export function layoutPatternPlan(pack, vis, view, x, vx, y, xRight, plotTop, pl
   };
 }
 
+// 窄屏没有地方把点位写在 K 线旁边：水平线画满主图，标签排在右侧价格轴上
+function drawAxisOrder(svg, pack, lines, xRight, topBound, botBound) {
+  const g = svgEl('g', { class: 'pattern-order-overlay', 'pointer-events': 'none' });
+  const gLines = svgEl('g', { class: 'pattern-order-lines', 'pointer-events': 'none' });
+  const active = pack.active;
+  const names = {
+    sl: active.breakeven ? (pack.mode === 'kc' ? '移损' : '保本') : '止损',
+    entry: pack.observeOnly ? '参考' : '入场', tp1: 'TP1', tp2: 'TP2',
+  };
+  const gap = 18;
+  const rows = lines.slice().sort((a, b) => a.yy - b.yy);
+  rows.forEach((row, i) => {
+    row.tagY = Math.max(topBound + 9, row.yy);
+    if (i) row.tagY = Math.max(row.tagY, rows[i - 1].tagY + gap);
+  });
+  for (let i = rows.length - 1; i >= 0; i--) {
+    rows[i].tagY = Math.min(rows[i].tagY, i === rows.length - 1 ? botBound - 9 : rows[i + 1].tagY - gap);
+  }
+  const colors = { sl: 'var(--lv-sl)', entry: 'var(--lv-entry)', tp1: 'var(--lv-tp)', tp2: 'var(--lv-tp)' };
+  rows.forEach((row) => {
+    const color = colors[row.key];
+    gLines.appendChild(svgEl('line', {
+      x1: PAD.l, x2: xRight, y1: row.yy.toFixed(1), y2: row.yy.toFixed(1),
+      stroke: color, 'stroke-width': '1.2', 'stroke-dasharray': '5 4', opacity: '.85',
+    }));
+    // 仅观察用空心标签，与气泡的约定一致
+    g.appendChild(svgEl('rect', {
+      x: xRight + 2, y: (row.tagY - 8).toFixed(1), width: W - xRight - 4, height: 16, rx: 5,
+      fill: pack.observeOnly ? 'var(--bg)' : color, stroke: color, 'stroke-width': '1',
+    }));
+    const t = svgEl('text', {
+      x: xRight + 5, y: (row.tagY + .5).toFixed(1), fill: pack.observeOnly ? color : 'var(--on-fill)',
+      'font-size': '9.5', 'font-weight': '700', 'font-family': 'var(--font)', 'dominant-baseline': 'central',
+    });
+    t.textContent = names[row.key] + ' ' + px(row.price);
+    g.appendChild(t);
+  });
+  const candles = svg.querySelector('#ck-candles');
+  svg.insertBefore(gLines, candles);
+  svg.appendChild(g);
+}
+
 export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop, plotBottom) {
   if (!pack || !pack.ok) return;
   const topBound = plotTop != null ? plotTop : PAD.t;
@@ -1170,7 +1220,9 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
   const layout = layoutPatternPlan(pack, vis, view, x, vx, y, xRight, topBound, botBound);
 
   // 1. 绘制当前持仓的止损 / 入场 / TP1 / TP2 水平线（置于 K 线下方，线端留白后同行标注文字）
-  if (layout.order) {
+  if (layout.order && chartBox.narrow) {
+    drawAxisOrder(svg, pack, layout.order.lines, xRight, topBound, botBound);
+  } else if (layout.order) {
     const ord = layout.order;
     const gLines = svgEl('g', { class: 'pattern-order-lines', 'pointer-events': 'none' });
     const gOrder = svgEl('g', { class: 'pattern-order-overlay' });
@@ -1273,18 +1325,19 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
     const isLong = item.isLong;
     const isActive = item.isActive;
     const belowSide = item.belowSide;
-    const fill = isLong ? 'var(--up)' : '#2f7bf6';
+    const fill = mk.color ? 'color-mix(in srgb, white var(--lift), ' + mk.color + ')' : mk.kind === 'weak' ? 'var(--warn)' : isLong ? 'var(--up)' : 'var(--mark-sell)';
     const pillW = item.pillW;
     const pillH = item.pillH;
     const tipH = item.tipH;
     const pillTop = item.pillTop;
     const gMk = svgEl('g', {
       class: 'pattern-signal-mark',
-      'data-pattern-dir': isLong ? 'long' : 'short',
+      'data-pattern-dir': mk.dir ? (isLong ? 'long' : 'short') : 'flat',
       opacity: isActive ? '1' : '.78',
     });
     const title = svgEl('title', {});
-    title.textContent = (pack.observeOnly ? '仅观察 · ' : '') +
+    title.textContent = mk.text ? '仅观察 · ' + mk.text + ' · ' + ZB_LABEL[pack.mode] + '\n参考: ' + px(mk.entry) : mk.kind ? (pack.observeOnly ? '仅观察 · ' : '') + markText(mk) +
+      (mk.sl == null ? '' : '\n止损: ' + px(mk.sl) + '  TP1: ' + px(mk.tp1) + '  TP2: ' + px(mk.tp2) + '\n原持仓不变') : (pack.observeOnly ? '仅观察 · ' : '') +
       patternWording(isLong ? '做多信号' : '做空信号', pack.observeOnly) + ' · ' + mk.pattern.name +
       (pack.observeOnly ? '\n参考: ' : '\n开仓: ') + px(mk.entry) + '  止损: ' + px(mk.sl) +
       '\nTP1: ' + px(mk.tp1) + '  TP2: ' + px(mk.tp2) +
@@ -1324,13 +1377,13 @@ export function drawPatternPlan(svg, pack, vis, view, x, vx, y, xRight, plotTop,
     const lab = svgEl('text', {
       x: xc.toFixed(1),
       y: (pillTop + 10.2).toFixed(1),
-      fill: pack.observeOnly ? fill : '#ffffff',
+      fill: pack.observeOnly ? fill : 'var(--on-fill)',
       'font-size': '9.5',
       'font-weight': '750',
       'font-family': 'var(--font)',
       'text-anchor': 'middle',
     });
-    lab.textContent = pack.observeOnly ? (isLong ? '偏多' : '偏空') : (isLong ? 'Buy' : 'Sell');
+    lab.textContent = mk.text || markPill(mk) || (pack.observeOnly ? (isLong ? '偏多' : '偏空') : (isLong ? 'Buy' : 'Sell'));
     gMk.appendChild(lab);
     svg.appendChild(gMk);
   });

@@ -1,3 +1,4 @@
+import { px } from '../core/format.js';
 import { patternValidationFor } from './pattern-validation.js';
 
 // 只有离线回测判为「通过」的 品种 × 周期 × 档位 才按开单信号显示；
@@ -6,6 +7,26 @@ export function patternObserveOnly(mktId, tf, mode) {
   if (mode === 'enhanced') return true;
   const v = patternValidationFor(mktId, tf, mode);
   return !v || v.verdict !== 'pass';
+}
+
+// 持仓期间的提醒，都不改动持仓：同向新信号、反向新信号、反向形态。开单标记没有 kind，返回空
+export function markText(mk) {
+  if (!mk || !mk.kind) return '';
+  const name = mk.pattern.name;
+  if (mk.kind === 'weak') return '反向形态 · ' + name + '，' + (mk.gain ? '浮盈中，留意保本' : '浮亏中，留意止损');
+  return (mk.kind === 'repeat' ? '同向' : '反向') + '新信号 · ' + name + '，参考 ' + px(mk.entry);
+}
+
+// 主图气泡上的字；开单标记返回空，由主图按多空写
+export function markPill(mk) {
+  if (!mk.kind) return '';
+  if (mk.kind === 'weak') return '留意';
+  return (mk.kind === 'repeat' ? '续' : '反') + (mk.dir > 0 ? '多' : '空');
+}
+
+// 面板「状态」里的提醒，保留到出现后的第 2 根收盘
+export function markNotice(mk, end) {
+  return mk && end - mk.i <= 2 ? markText(mk) : '';
 }
 
 // 面板「成本限制」一行的文字；没有这项限制时返回 null

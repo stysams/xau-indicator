@@ -123,6 +123,8 @@ export function onWs(msg) {
 }
 
 const WS_DIRECT_RETRY_MS = 5 * 60 * 1000;
+// 被拦的域名可能一直停在连接中，超过这个时间就放弃并换线
+const WS_OPEN_TIMEOUT_MS = 8000;
 
 export function wsUrl() {
   const direct = mkt().kind === 'perp'
@@ -219,6 +221,7 @@ export function connectWs() {
   try { ws = new WebSocket(url); }
   catch (e) { scheduleReconnect(); return; }
   state.ws = ws;
+  setTimeout(() => { if (state.ws === ws && ws.readyState === 0) ws.close(); }, WS_OPEN_TIMEOUT_MS);
   // 旧连接的 close 事件会晚到，只处理当前这条连接，否则切换品种后会反复重连
   ws.addEventListener('open', () => {
     if (!state.wsWanted || state.ws !== ws) return;

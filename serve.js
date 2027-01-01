@@ -26,6 +26,11 @@ const { pageApiHost, parseJson } = require('./gate-api');
 const API_ALLOW = [/^\/api\/v4\/tradfi(\/|$)/, /^\/api\/v4\/futures(\/|$)/];
 const UPSTREAM_MAX_ACTIVE = 3;
 const UPSTREAM_SPACING_MS = 200;
+const UPSTREAM_TIMEOUT_MS = 6000;
+// 同一域名连续失败这么多次就暂停访问一会儿，期间立即报错，让页面马上换线
+const HOST_DOWN_FAILS = 2;
+const HOST_DOWN_MS = 10000;
+const WS_READY_TIMEOUT_MS = 7000;
 const RATE_COOLDOWN_MS = 8000;
 const CACHE_MAX = 256;
 const TF_CACHE_TTL_MS = {
@@ -45,17 +50,16 @@ const TF_SPAN_MS = { '10s': 10000, '1m': 60000, '3m': 180000, '5m': 300000, '15m
 const apiCache = new Map();
 const apiInflight = new Map();
 const hostRetryAt = new Map();
-const queueWaiting = [];
-let queueActive = 0;
-let queueLastStart = 0;
-let queueTimer = 0;
+const hostHealth = new Map();
+// 每个域名各排各的队：一个域名被拦，不能拖住其它域名的请求
+const hostQueues = new Map();
 const scheduleTimer = typeof setTimeout === 'function' ? setTimeout : (fn) => { fn(); return 0; };
 const WS_HOST = 'fx-ws.gateio.ws';
 const WS_MAP = {
   '/ws/tradfi': '/v4/ws/tradfi',
   '/ws/futures': '/v4/ws/usdt',
 };
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0D85ED11';
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 function send(res, status, body, type) {
   res.writeHead(status, {
@@ -110,36 +114,55 @@ function cacheSet(key, body, ttlMs) {
   apiCache.set(key, { body, expiresAt: now + ttlMs });
 }
 
-function pumpUpstream() {
-  if (queueTimer || queueActive >= UPSTREAM_MAX_ACTIVE || !queueWaiting.length) return;
-  const wait = queueLastStart + UPSTREAM_SPACING_MS - Date.now();
+function pumpUpstream(q) {
+  if (q.timer || q.active >= UPSTREAM_MAX_ACTIVE || !q.waiting.length) return;
+  const wait = q.lastStart + UPSTREAM_SPACING_MS - Date.now();
   if (wait > 0) {
-    queueTimer = scheduleTimer(() => { queueTimer = 0; pumpUpstream(); }, wait);
+    q.timer = scheduleTimer(() => { q.timer = 0; pumpUpstream(q); }, wait);
     return;
   }
-  queueActive += 1;
-  queueLastStart = Date.now();
-  queueWaiting.shift()();
-  pumpUpstream();
+  q.active += 1;
+  q.lastStart = Date.now();
+  q.waiting.shift()();
+  pumpUpstream(q);
 }
 
-async function runQueuedUpstream(fn) {
+async function runQueuedUpstream(apiHost, fn) {
+  let q = hostQueues.get(apiHost);
+  if (!q) hostQueues.set(apiHost, q = { waiting: [], active: 0, lastStart: 0, timer: 0 });
   await new Promise((resolve) => {
-    queueWaiting.push(resolve);
-    pumpUpstream();
+    q.waiting.push(resolve);
+    pumpUpstream(q);
   });
   try {
     return await fn();
   } finally {
-    queueActive -= 1;
-    pumpUpstream();
+    q.active -= 1;
+    pumpUpstream(q);
   }
 }
 
+function hostFailed(apiHost, message) {
+  const h = hostHealth.get(apiHost) || { fails: 0, until: 0, message: '' };
+  h.fails += 1;
+  h.message = message;
+  if (h.fails >= HOST_DOWN_FAILS) h.until = Date.now() + HOST_DOWN_MS;
+  hostHealth.set(apiHost, h);
+}
+
+function upstreamError(message) {
+  return { status: 502, body: Buffer.from(JSON.stringify({ label: 'UPSTREAM', message })) };
+}
+
 function fetchUpstream(apiHost, pathWithQuery, cacheKey, ttlMs) {
-  return runQueuedUpstream(() => new Promise((resolve) => {
+  return runQueuedUpstream(apiHost, () => new Promise((resolve) => {
     const retryAt = hostRetryAt.get(apiHost) || 0;
     const now = Date.now();
+    const health = hostHealth.get(apiHost);
+    if (health && health.until > now) {
+      resolve(upstreamError(health.message));
+      return;
+    }
     if (retryAt > now) {
       const wait = Math.ceil((retryAt - now) / 1000);
       resolve({
@@ -154,7 +177,7 @@ function fetchUpstream(apiHost, pathWithQuery, cacheKey, ttlMs) {
         host: apiHost,
         path: pathWithQuery,
         headers: { Accept: 'application/json' },
-        timeout: 15000,
+        timeout: UPSTREAM_TIMEOUT_MS,
       },
       (upRes) => {
         const chunks = [];
@@ -182,12 +205,11 @@ function fetchUpstream(apiHost, pathWithQuery, cacheKey, ttlMs) {
           try {
             parsed = parseJson(body.toString('utf8'), apiHost);
           } catch (err) {
-            resolve({
-              status: 502,
-              body: Buffer.from(JSON.stringify({ label: 'UPSTREAM', message: err.message })),
-            });
+            hostFailed(apiHost, err.message);
+            resolve(upstreamError(err.message));
             return;
           }
+          hostHealth.delete(apiHost);
           if (status === 200 && !(parsed && !Array.isArray(parsed) && parsed.label)) {
             cacheSet(cacheKey, body, ttlMs);
           }
@@ -195,15 +217,11 @@ function fetchUpstream(apiHost, pathWithQuery, cacheKey, ttlMs) {
         });
       }
     );
-    up.on('timeout', () => up.destroy(new Error('上游请求超时(15s)')));
+    up.on('timeout', () => up.destroy(new Error('上游 ' + apiHost + ' 连接超时')));
     up.on('error', (err) => {
-      resolve({
-        status: 502,
-        body: Buffer.from(JSON.stringify({
-          label: 'UPSTREAM',
-          message: err && err.message ? err.message : String(err),
-        })),
-      });
+      const message = err && err.message ? err.message : String(err);
+      hostFailed(apiHost, message);
+      resolve(upstreamError(message));
     });
   }));
 }
@@ -353,10 +371,12 @@ function connectUpstream(wsPath, onReady, onFrame, onDead) {
   function fail(err) {
     if (dead) return;
     dead = true;
+    clearTimeout(readyTimer);
     onDead(err && err.message ? err.message : err);
     try { sock.destroy(); } catch (e) {}
   }
 
+  const readyTimer = setTimeout(() => fail(new Error('upstream handshake timeout')), WS_READY_TIMEOUT_MS);
   sock.setNoDelay(true);
   sock.on('secureConnect', () => {
     sock.write(
@@ -382,6 +402,7 @@ function connectUpstream(wsPath, onReady, onFrame, onDead) {
         return;
       }
       upgraded = true;
+      clearTimeout(readyTimer);
       onReady(sock);
       if (rest.length) reader.push(rest).forEach(onFrame);
       return;
@@ -401,14 +422,6 @@ function proxyWs(req, socket, head, wsPath) {
   }
   socket.setTimeout(0);
   socket.setNoDelay(true);
-  socket.write(
-    'HTTP/1.1 101 Switching Protocols\r\n' +
-      'Upgrade: websocket\r\n' +
-      'Connection: Upgrade\r\n' +
-      'Sec-WebSocket-Accept: ' +
-      wsAccept(key) +
-      '\r\n\r\n'
-  );
   if (head && head.length) socket.unshift(head);
 
   const reader = new WsReader();
@@ -421,7 +434,7 @@ function proxyWs(req, socket, head, wsPath) {
     if (closed) return;
     closed = true;
     try { if (upSock) upSock.destroy(); } catch (e) {}
-    try { socket.end(); } catch (e) {}
+    try { socket.end(ready ? undefined : 'HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n'); } catch (e) {}
   }
 
   function sendUp(opcode, payload) {
@@ -436,6 +449,16 @@ function proxyWs(req, socket, head, wsPath) {
   upSock = connectUpstream(
     wsPath,
     () => {
+      if (closed) return;
+      // 上游接通后才应答浏览器。提前应答会让页面误以为推送在线，停掉轮询
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\n' +
+          'Upgrade: websocket\r\n' +
+          'Connection: Upgrade\r\n' +
+          'Sec-WebSocket-Accept: ' +
+          wsAccept(key) +
+          '\r\n\r\n'
+      );
       ready = true;
       queue.forEach((item) => sendUp(item.opcode, item.payload));
       queue.length = 0;

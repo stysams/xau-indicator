@@ -1,6 +1,25 @@
-export const W = 960, H = 400;
+// 主图画布尺寸。绘制前按容器的实际像素更新，1 个绘图单位等于 1 个 CSS 像素，
+// 文字和 K 线在手机竖屏上不会被拉伸。没有容器时（Node 测试）保持 960 × 400
+export let W = 960, H = 400;
 
 export const PAD = { l: 10, r: 68, t: 14, b: 26 };
+
+const NARROW_PX = 600;
+
+// 窄屏主图：默认只显示最近一段，最新 K 线靠右，点位写在右侧价格轴上
+export const chartBox = { narrow: false };
+
+export function setChartSize(width, height) {
+  const w = Math.round(width), h = Math.round(height);
+  if (!(w >= 120 && h >= 120)) return false;
+  if (w === W && h === H) return false;
+  W = w;
+  H = h;
+  chartBox.narrow = w < NARROW_PX;
+  PAD.l = chartBox.narrow ? 4 : 10;
+  PAD.r = chartBox.narrow ? 74 : 68;
+  return true;
+}
 
 export const FAST_LIMIT = 180;
 
@@ -9,6 +28,9 @@ export const MTF_LIMIT = 240;
 export const SIM_AUTO_DEFAULTS = { tpAtr: 1.2, slAtr: 0.95, holdSec: 180, coolSec: 20 };
 
 export const LIVE_ANCHOR = 0.38;
+
+// 盯盘时最新一根 K 线在主图上的横向位置
+export function liveAnchor() { return chartBox.narrow ? 0.95 : LIVE_ANCHOR; }
 
 export const SIM_HIST_MAX = 200;
 
@@ -100,6 +122,7 @@ export const state = {
   wsDirectRetryAt: 0,
   wsRoute: '',
   restRoute: '',
+  restHost: '',
   backoff: 1000,
   reconn: 0,
   pingTimer: 0,
@@ -153,9 +176,9 @@ export const state = {
   bollN: 20,
   bollK: 2,
   bollStyle: {
-    1: { dash: true, line: '#4a8f8d', fill: '#4a8f8d', fillOn: false },
-    2: { dash: true, line: '#176c6b', fill: '#176c6b', fillOn: true },
-    3: { dash: true, line: '#6b7d7c', fill: '#6b7d7c', fillOn: false },
+    1: { dash: true, line: '#c9a35c', fill: '#c9a35c', fillOn: false },
+    2: { dash: false, line: '#d3902f', fill: '#d3902f', fillOn: true },
+    3: { dash: true, line: '#8a8fa0', fill: '#8a8fa0', fillOn: false },
   },
   rsiN: 14,
   averageKind: 'ma',
@@ -234,7 +257,7 @@ export const state = {
   simAutoParams: Object.assign({}, SIM_AUTO_DEFAULTS),
   simJudge: null,
   biasW: null,
-  biasCollapsed: false,
+  biasCollapsed: true,
   biasDrag: null,
   fac: {},
   facOrder: null,

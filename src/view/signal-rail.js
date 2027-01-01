@@ -5,6 +5,7 @@ import { getFib } from '../indicators/fib.js';
 import { getHkld } from '../indicators/hkld.js';
 import { getHold } from '../indicators/hold.js';
 import { getPatSr } from '../indicators/pattern-sr.js';
+import { markPill } from '../indicators/pattern-status.js';
 import { getPatternPlan } from '../indicators/pattern.js';
 import { getPb } from '../indicators/pb.js';
 import { getSmc } from '../indicators/smc.js';
@@ -260,14 +261,14 @@ export function collectSignalEvents(klines) {
 
   if (state.ind.pattern) {
     const patPack = getPatternPlan(klines, state.ticker);
-    (patPack && patPack.marks || []).forEach((mk) => {
+    (patPack && (patPack.signals || patPack.marks) || []).forEach((mk) => {
       if (!mk || mk.i == null) return;
       pushSig(out, {
         i: mk.i,
         t: mk.t,
         dir: mk.dir,
         kind: 'pattern',
-        lab: (patPack.observeOnly ? '观察 · ' : '') + (mk.dir > 0 ? '形态多 · ' : '形态空 · ') + (mk.pattern ? mk.pattern.name : ''),
+        lab: (patPack.observeOnly ? '观察 · ' : '') + (mk.kind ? '形态' + markPill(mk) + ' · ' : !mk.dir ? '形态 · ' : mk.dir > 0 ? '形态多 · ' : '形态空 · ') + (mk.pattern ? mk.pattern.name : ''),
         price: mk.entry,
       });
     });
@@ -294,7 +295,7 @@ export function drawSignalRail(svg, klines, vis, view, xForIndex) {
   const yBase = H - 18;
   g.appendChild(svgEl('line', {
     x1: PAD.l, x2: W - PAD.r, y1: yBase, y2: yBase,
-    stroke: 'rgba(15,35,34,.14)', 'stroke-width': '1',
+    stroke: 'var(--grid-strong)', 'stroke-width': '1',
   }));
   g.appendChild(svgEl('line', {
     id: 'ck-sig-guide',

@@ -23,7 +23,7 @@ state.apiRetryAt = 0;
 const calls = [];
 globalThis.fetch = async (url, options) => {
   calls.push({ url, headers: (options && options.headers) || {} });
-  return { ok: true, status: 200, json: async () => [{ t: 1, c: '100' }] };
+  return { ok: true, status: 200, text: async () => JSON.stringify([{ t: 1, c: '100' }]) };
 };
 const futPath = '/api/v4/futures/usdt/candlesticks?contract=BTC_USDT&interval=1m&limit=10';
 const futData = await getJson(futPath);
@@ -33,19 +33,17 @@ assert.equal(calls[0].url, 'https://api.gateio.ws' + futPath);
 assert.equal(calls[0].headers['X-Gate-API-Host'], undefined, '直连不附带自定义头，避免触发预检');
 assert.equal(state.restRoute, 'direct');
 
-// 2) 永续直连网络/CORS 失败时自动回退服务端代理，且 60 秒冷却内不再重复试错
+// 2) 永续直连网络/CORS 失败时自动回退服务端代理，且冷却内不再重复试错
 calls.length = 0;
 resetRestRoutes();
 globalThis.fetch = async (url, options) => {
   calls.push({ url, headers: (options && options.headers) || {} });
   if (url.startsWith('https://')) throw new TypeError('Failed to fetch');
-  return { ok: true, status: 200, json: async () => [{ t: 2, c: '101' }] };
+  return { ok: true, status: 200, text: async () => JSON.stringify([{ t: 2, c: '101' }]) };
 };
 const fallbackData = await getJson(futPath);
 assert.deepEqual(fallbackData, [{ t: 2, c: '101' }]);
-assert.equal(calls.length, 2);
-assert.equal(calls[0].url, 'https://api.gateio.ws' + futPath);
-assert.equal(calls[1].url, futPath);
+assert.deepEqual(calls.map((c) => c.url), ['https://api.gateio.ws' + futPath, 'https://fx-api.gateio.ws' + futPath, futPath]);
 assert.equal(state.restRoute, 'proxy');
 
 calls.length = 0;
@@ -59,7 +57,7 @@ resetRestRoutes();
 state.apiRetryAt = 0;
 globalThis.fetch = async (url) => {
   calls.push({ url });
-  return { ok: false, status: 429, json: async () => ({ label: 'TOO_MANY_REQUESTS' }) };
+  return { ok: false, status: 429, text: async () => JSON.stringify({ label: 'TOO_MANY_REQUESTS' }) };
 };
 await assert.rejects(() => getJson(futPath), /限流/);
 assert.equal(calls.length, 1, '直连 429 不回退到服务器代理');
@@ -86,7 +84,7 @@ assert.equal(state.restRoute, 'bridge');
 calls.length = 0;
 globalThis.fetch = async (url) => {
   calls.push({ url });
-  return { ok: true, status: 200, json: async () => ({ data: { list: [{ t: '2', c: '2601' }] } }) };
+  return { ok: true, status: 200, text: async () => JSON.stringify({ data: { list: [{ t: '2', c: '2601' }] } }) };
 };
 globalThis.__gateDirectFetch = async () => ({ status: 0, text: '', transportError: true, error: 'timeout' });
 const tradfiFallback = await getJson(tradfiPath);

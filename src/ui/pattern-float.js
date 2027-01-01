@@ -1,13 +1,14 @@
-import { pbClosedEnd } from '../core/bars.js';
+import { barsMatchTf, pbClosedEnd } from '../core/bars.js';
 import { fmtHms, fmtMd, px } from '../core/format.js';
 import {
-  ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getPatternPlan, normalizeAtrMult, normalizePanelMode, panelAtrMult,
+  ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getPatternPlan, isAlertTf, normalizeAtrMult, normalizePanelMode, panelAtrMult,
 } from '../indicators/pattern.js';
 import { costLimitView, lossPauseView, patternWording } from '../indicators/pattern-status.js';
 import { getPatternLevels, levelLabel, levelTitle } from '../indicators/pattern-level.js';
 import { getOrderRange, orderRangeView } from '../indicators/pattern-range.js';
 import { getTfSignal, isNewSignal, kcNeedsHtf, signalDepth, signalTfs, tfSignalView } from '../indicators/pattern-tf.js';
 import { analyzeTrend } from '../indicators/pattern-trend.js';
+import { isZbMode } from '../indicators/pattern-zb.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain, loadMtf } from '../net/loader.js';
 import { currentPatternNews, syncPatternNews } from '../net/pattern-news.js';
@@ -33,10 +34,17 @@ function costText() {
   return parts.length ? parts.join(' + ') : '未计成本';
 }
 
-// 「表现」第一行：近端已平仓订单的胜率与每笔净盈亏
-function renderStats(st, enhanced) {
+// 「表现」第一行：近端已平仓订单的胜率与每笔净盈亏；指标 1 / 2 / 3 没有止损，只显示胜率
+function renderStats(st, enhanced, mode) {
   const el = $('patRecent');
   if (!el) return;
+  if (isZbMode(mode)) {
+    el.textContent = st && st.total ? '近端 ' + Math.round(st.winRate * 100) + '%（' + st.wins + '/' + st.total + '）' + (st.enough ? '' : '· 样本少') : '近端 暂无已平';
+    el.className = 'pat-stat is-muted';
+    el.title = '图上已加载 K 线内已平仓的开仓信号，只记胜负：平仓价比开仓价有利、扣成本后仍有盈利算胜（已扣成本：' + costText() + '）。' +
+      '反向开仓视为平掉前一笔，加仓不另计，未平仓的不计。少于 ' + PATTERN_STATS_MIN_N + ' 笔时区间太宽，不能据此比较档位。';
+    return;
+  }
   const scope = enhanced ? '实时观察' : '近端';
   if (!st || !(st.total > 0) || st.avgR == null) {
     el.textContent = enhanced ? '实时观察 暂无已结束信号' : '近端 暂无已平';
@@ -86,7 +94,7 @@ function renderShape(klines, pack) {
   }
   if (a.pattern) {
     // 同一根上有开单标记才算触发；识别到形态不等于满足档位条件
-    const taken = (pack.marks || []).some((m) => m.t === a.pattern.t);
+    const taken = (pack.marks || []).some((m) => m.t === a.pattern.t && m.kind !== 'weak');
     rows.push(line('形态', a.pattern.dir, a.pattern.name + ' · ' + (a.pattern.ago ? a.pattern.ago + ' 根前' : '刚收盘') + ' · ' + (taken ? '已触发' : '未触发')));
   } else {
     rows.push(line('形态', 0, '近 10 根没有'));
@@ -99,7 +107,20 @@ function renderShape(klines, pack) {
 const seenSignals = new Map();
 let tfHtml = '';
 
-// 大周期信号：每个周期一行，各自独立计算，不限制本周期开单。确认后 10 分钟内高亮，1 分图上新出时响一声
+// 有没有刚出的新信号；同一周期在「大周期信号」和它自己的图上共用一份记录，切图后不会重复响
+function newSignal(tf, plan, now) {
+  if (state.paused || !plan || !plan.ok || plan.h1Ready === false) return false;
+  return isNewSignal(seenSignals, [state.mkt, tf, plan.mode, plan.atrMult, state.patternCostFree, state.limit].join(':'), tf, plan, now);
+}
+
+// 3 分及以上的图上，本周期出新信号或持仓期间的提醒时也响一声；换周期途中、断档未补齐时不判断
+function ringOwnSignal(klines, pack) {
+  const meta = state.barMeta[state.tf];
+  if (!isAlertTf(state.tf) || !meta || !meta.synced || !barsMatchTf(klines, state.tf)) return;
+  if (newSignal(state.tf, pack, Date.now())) beepAlert('ready', state.patternBeep);
+}
+
+// 大周期信号：每个周期一行，各自独立计算，不限制本周期开单。确认后 10 分钟内高亮，新出时响一声
 function renderTfSignals(ticker) {
   const box = $('patTf');
   if (!box) return;
@@ -110,13 +131,10 @@ function renderTfSignals(ticker) {
     const plan = getTfSignal(tf, ticker);
     const meta = state.barMeta[tf];
     const loaded = !!meta && meta.asked >= signalDepth(tf);
-    if (loaded && plan && plan.ok && !state.paused) {
-      const key = [state.mkt, tf, plan.mode, plan.atrMult, state.patternCostFree, state.limit].join(':');
-      if (isNewSignal(seenSignals, key, tf, plan, now)) ring = true;
-    }
+    if (loaded && newSignal(tf, plan, now)) ring = true;
     return tfSignalView(tf, plan, now, loaded);
   }).filter(Boolean);
-  if (ring && state.tf === '1m') beepAlert('ready', state.patternBeep);
+  if (ring) beepAlert('ready', state.patternBeep);
   box.hidden = !rows.length;
   const cell = (cls, text) => '<span role="cell" class="' + cls + '">' + text + '</span>';
   const html = '<div class="pat-tf-row pat-tf-head" role="row">' +
@@ -270,6 +288,10 @@ function renderVerdict(mode, pack) {
       '离线回测使用固定成本，不包含实时点差、美元指数和新闻。');
     return;
   }
+  if (isZbMode(mode)) {
+    show('未检验', 'is-muted', '由 TradingHero 指标移植，没有做过离线回测，一律按仅观察显示。');
+    return;
+  }
   if (pack.overCost > 0) {
     show('不适用 · 含 ' + pack.overCost + ' 笔成本超限', 'is-muted',
       '离线回测按有成本限制的规则计算。放开限制后图上多出成本超限的单，回测结论不适用，全部按仅观察显示。');
@@ -334,10 +356,10 @@ function renderPoints(pack, observe) {
   if (!el) return;
   const o = pack.active;
   const lv = o || pack.watch;
-  el.title = pack.mode === 'kc' ? pack.multText + '\n止盈取开单时的轨道位置，止损随收盘移动，只向盈利方向移'
+  el.title = isZbMode(pack.mode) ? pack.multText : pack.mode === 'kc' ? pack.multText + '\n止盈取开单时的轨道位置，止损随收盘移动，只向盈利方向移'
     : (pack.session ? pack.session.name + '时段，' : '') + '止损与止盈为 ATR 的倍数：' + (pack.multText || '--');
   const point = (title, value, cls = '') => '<div><dt>' + title + '</dt><dd class="' +
-    (lv ? cls : 'no-price') + '">' + (lv ? px(value) : '—') + '</dd></div>';
+    (value != null ? cls : 'no-price') + '">' + (value != null ? px(value) : '—') + '</dd></div>';
   const html = point(o && !observe ? '入场' : '参考价', lv?.entry) +
     point(o?.breakeven ? (pack.mode === 'kc' ? '移动止损' : '保本止损') : '止损', lv?.sl, 'is-dn') +
     point(o?.hitTp1 ? 'TP1 已达' : 'TP1', lv?.tp1, 'is-up') + point('TP2', lv?.tp2, 'is-up');
@@ -420,10 +442,11 @@ function renderStatus(pack, observe, mode) {
   const isXaudz = mode === 'xaudz';
   // 预备与参考位在「当前订单」里已写明，这里不重复
   const rf = pack.active || (!pack.forming && !pack.watch) ? patternWording(pack.rfSignal || pack.label || '观望等待', observe) : '';
-  const trend = isXaudz ? '' : (pack.trendLab || '震荡整理');
+  const trend = isXaudz || isZbMode(mode) ? '' : (pack.trendLab || '震荡整理');
   const cost = costLimitView(pack.cost);
   const pause = lossPauseView(pack.lossPause);
   const notes = [];
+  if (pack.notice) notes.push(pack.notice);
   if (cost && cost.warn && !pack.cost.free && !pack.active) notes.push(cost.head);
   if (pause && pause.warn) notes.push(pause.head + '，' + pause.note);
   el.className = 'pat-val pat-lines';
@@ -443,7 +466,7 @@ function renderSettings(pack, mode) {
   if (mode !== 'enhanced' && pack.lossPause && pack.lossPause.on) changed.push('已启用连损暂停');
   if (pack.kcChanged) changed.push(...pack.kcChanged);
   btn.classList.toggle('is-custom', changed.length > 0);
-  btn.title = mode === 'enhanced' ? '震荡区间和提示音'
+  btn.title = mode === 'enhanced' || isZbMode(mode) ? '震荡区间和提示音'
     : (mode === 'kc' ? 'MACD 过滤、4 小时方向和提示音' : 'ATR 档位、成本限制、连损暂停和提示音') + (changed.length ? '\n当前改动：' + changed.join('、') : '');
   const beep = $('btnPatternBeep');
   if (beep) beep.setAttribute('aria-pressed', String(!!state.patternBeep));
@@ -490,9 +513,10 @@ export function renderPatternPanel(klines, ticker) {
   renderPoints(pack, observe);
   renderStatus(pack, observe, curMode);
   renderRange(klines || state.klines || [], pack);
-  renderStats(pack.stats, curMode === 'enhanced');
+  renderStats(pack.stats, curMode === 'enhanced', curMode);
   renderVerdict(curMode, pack);
   renderTfSignals(ticker !== undefined ? ticker : state.ticker);
+  ringOwnSignal(klines || state.klines || [], pack);
   renderNowSignal();
   renderLevels(klines || state.klines || []);
   renderShape(klines || state.klines || [], pack);

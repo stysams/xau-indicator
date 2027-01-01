@@ -16,6 +16,8 @@ import { tickSimTrade } from '../trade/sim.js';
 import { bollSt } from '../ui/indicator-menu.js';
 import { renderPatternPanel } from '../ui/pattern-float.js';
 import { paintChart } from './chart.js';
+import { renderPositionCard } from './position.js';
+import { selectedApiSource } from '../net/source.js';
 import { openSignalView, renderFastPanel } from './trade-overlay.js';
 import { chartSlice } from './viewport.js';
 
@@ -27,6 +29,9 @@ export const QUOTE_MTF_TFS = [
 ];
 
 export function routeLabel() {
+  // 首选域名连不上、已自动换线时说明一下
+  const want = selectedApiSource();
+  if (state.restRoute && (want === 'default' ? !['', 'api.gateio.ws'].includes(state.restHost) : state.restHost !== want)) return '已换备用线路';
   if (state.restRoute === 'direct' || state.restRoute === 'bridge') return '本机IP';
   if (state.restRoute === 'proxy') return '服务代理';
   return '';
@@ -41,7 +46,7 @@ export function routeTooltip() {
     : (state.restRoute === 'bridge'
       ? '扩展/油猴直连（本机IP）'
       : (state.restRoute === 'proxy' ? '服务端代理缓存' : '等待请求'));
-  return 'WS: ' + wsTxt + ' · REST: ' + restTxt;
+  return 'WS: ' + wsTxt + ' · REST: ' + restTxt + (state.restHost ? '，' + state.restHost : '');
 }
 
 export function liveLabel() {
@@ -355,6 +360,8 @@ export function renderQuote() {
   $('clock').textContent = fmtClock();
   if (!t) return;
   $('lastPx').textContent = px(t.last);
+  $('lastPx').classList.toggle('up', t.chg > 0);
+  $('lastPx').classList.toggle('down', t.chg < 0);
   $('chgChip').textContent = (t.chg >= 0 ? '+' : '') + px(t.chg, 2) + '%';
   setDelta($('chgChip'), t.chg);
   $('chgAmt').textContent = (t.chgAmt >= 0 ? '+' : '') + px(t.chgAmt);
@@ -373,7 +380,8 @@ export function renderQuote() {
   const open = isMarketOpen(t);
   $('sessText').textContent = (mkt().hasSession
     ? (open ? '交易中' : (t.status === 'closed' ? '已收盘' : (t.status || '未知')))
-    : '永续 24h') + (state.wsOk && !state.paused ? ' · 实时' : '');
+    : '永续 24h');
+  $('sessLive').textContent = state.paused ? ' · 已暂停' : state.wsOk ? ' · 实时' : '';
   $('sessChip').className = 'chip ' + (open ? 'open' : 'closed');
   $('sessChip').title = routeTooltip();
   $('liveDot').className = 'live' + ((open || state.wsOk) && !state.paused ? ' on' : '');
@@ -413,23 +421,13 @@ export function renderHeavy(klines) {
     relationInfo.classList.toggle('is-active', !!active);
   }
   const sig = openSignalView();
-  let mobileTitle = j.dir;
-  let mobileClass = j.cls || 'chop';
   if (sig && (sig.mode === 'open' || sig.mode === 'armed')) {
     card.classList.remove('bull', 'bear', 'chop');
     card.classList.add(sig.dir > 0 ? 'bull' : 'bear');
     $('biasDir').textContent = sig.title;
     if (sig.why) $('biasHint').textContent = sig.why;
-    mobileTitle = sig.title;
-    mobileClass = sig.dir > 0 ? 'bull' : 'bear';
   }
-  const mobileSignal = $('mobileSignalStrip');
-  if (mobileSignal) {
-    mobileSignal.classList.remove('bull', 'bear', 'chop');
-    mobileSignal.classList.add(mobileClass);
-  }
-  if ($('mobileBiasDir')) $('mobileBiasDir').textContent = mobileTitle;
-  if ($('mobileBiasAgree')) $('mobileBiasAgree').textContent = j.agree || j.hint || '等待行情';
+  renderPositionCard(klines, j);
   const auditEl = $('biasAudit');
   if (auditEl) {
     auditEl.textContent = j.audit || '';
@@ -472,7 +470,13 @@ export function render() {
   renderHeavy(klines);
 }
 
+const dataListeners = new Set();
+
+// 每次收到行情推送时调用，页面在后台时也会触发
+export function onMarketData(fn) { dataListeners.add(fn); }
+
 export function scheduleQuote() {
+  dataListeners.forEach((fn) => fn());
   if (state.quoteRaf) return;
   state.quoteRaf = requestAnimationFrame(() => {
     state.quoteRaf = 0;
@@ -482,6 +486,7 @@ export function scheduleQuote() {
 }
 
 export function scheduleChart() {
+  dataListeners.forEach((fn) => fn());
   if (state.chartRaf) return;
   state.chartRaf = requestAnimationFrame(() => {
     state.chartRaf = 0;
@@ -497,8 +502,10 @@ export function scheduleChart() {
   });
 }
 
-export function banner(msg, show) {
+// canSwitch 为真时附「切换域名」按钮
+export function banner(msg, show, canSwitch) {
   const el = $('banner');
-  el.textContent = msg || '';
+  $('bannerText').textContent = msg || '';
+  $('btnSwitchSource').hidden = !canSwitch;
   el.classList.toggle('show', !!show);
 }
