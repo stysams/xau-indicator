@@ -36,8 +36,9 @@ import { applyColor, bindTheme, endDrag, setChartMagnify, stepChartMagnify, swit
 import { bindFacDrag, bindFacMenu, buildFacMenu, closeFacMenu, loadFac, refreshAfterFac, syncFacButtons } from './ui/factor-menu.js';
 import { bindFastFloat, loadFastPos } from './ui/fast-float.js';
 import { bindPatternFloat, loadPatternPos, renderPatternPanel } from './ui/pattern-float.js';
-import { bindPatternNews, currentPatternNews } from './net/pattern-news.js';
+import { bindPatternNews, currentPatternNews, syncPatternNews } from './net/pattern-news.js';
 import { bindPatternNewsAi } from './ui/pattern-news-ai.js';
+import { bindNewsPanel, renderNewsPanel } from './ui/news-panel.js';
 import { bindResearch } from './research/panel.js';
 import { IND_KEYS, applyBollCssVars, closeBollStyleMenu, closeIndMenu, defaultBollStyle, indMenuItems, loadInd, normalizeSrMode, onBollStyleChange, parseHexColor, refreshAfterInd, resetBollStyle, saveInd, setIndMenu, setManualSrText, syncIndButtons, toggleBollStyleMenu, toggleIndMenu } from './ui/indicator-menu.js';
 import { normalizeFibMode } from './indicators/fib.js';
@@ -480,6 +481,8 @@ $('btnPause').addEventListener('click', () => {
     else startPing();
     refreshPatternFeeds();
   }
+  syncPatternNews();
+  renderNewsPanel();
   renderQuote();
 });
 
@@ -692,7 +695,11 @@ bindFastFloat();
 bindPatternFloat();
 bindResearch();
 bindPatternNewsAi(currentPatternNews);
-bindPatternNews(() => renderPatternPanel(barsForChart(), state.ticker));
+bindPatternNews(() => {
+  renderPatternPanel(barsForChart(), state.ticker);
+  renderNewsPanel();
+});
+bindNewsPanel();
 bindAiPanel();
 
 function refreshPatternFeeds() {

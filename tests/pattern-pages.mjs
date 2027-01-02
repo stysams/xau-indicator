@@ -20,7 +20,7 @@ try {
     renderPatternPanel(state.klines, state.ticker);
     return document.querySelectorAll('#patternBox [role=tab]:not([hidden])').length;
   })()`;
-  assert.equal(await run(setup), 4);
+  assert.equal(await run(setup), 3);
   const merged = () => run(`['patOrder', 'patPoints', 'patTf', 'patRecent', 'patVerdict']
     .every((id) => document.getElementById(id).closest('[role="tabpanel"]').id === 'patSignalPage')`);
   assert.equal(await merged(), true);
@@ -65,7 +65,7 @@ try {
   assert.equal(await run('document.getElementById("patternBody").offsetHeight'), 0);
   await click('btnPatternFold');
   assert.equal(await current(), 'btnPatternSignal');
-  await click('btnPatternNews');
+  await click('btnPatternFilters');
   await run('document.querySelector("[data-pattern-mode=classic]").click()');
   assert.equal(await current(), 'btnPatternSignal');
   assert.equal(await run('document.querySelectorAll("#patternBox [role=tab]:not([hidden])").length'), 2);

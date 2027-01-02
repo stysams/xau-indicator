@@ -97,7 +97,7 @@ try {
     for (const tf of Object.keys(SPAN)) { state.mtf[tf] = make(tf, 361); state.barMeta[tf] = { asked: 481, synced: true, at: Date.now() }; }
     const real = window.__realFetch ||= window.fetch;
     window.fetch = (url, opts) => url === '/api/pattern-news' ? Promise.resolve(new Response(JSON.stringify({ checkedAt: Date.now(),
-      sources: [{ name: 'fixture', ok: true, at: Date.now() }], items: [{ title: 'Fed officials discuss interest rates', source: 'fixture',
+      sources: [{ name: 'fixture', ok: true, at: Date.now() }], items: [{ title: '美联储官员讨论利率前景', source: 'fixture',
       url: 'https://example.invalid/a', publishedAt: Date.now() - 3600000 }] }))) : real(url, opts);
     return true;
   })()`);
@@ -136,7 +136,7 @@ try {
   const sent = requests.find((x) => !isDay(x.body)).body.messages[1].content;
   for (const tf of ['15m', '5m', '1m']) assert.ok(sent.includes('[' + tf + '] 360 根已收盘'), tf);
   assert.ok(sent.includes('[4h 摘要]') && sent.includes('[1h 摘要]'));
-  assert.match(sent, /Fed officials discuss interest rates/);
+  assert.match(sent, /美联储官员讨论利率前景/);
   const result = await text('aiResult');
   for (const part of ['今日', '15分', '5分', '1分', '支撑与压力', '多空转折', '日内点位', '美盘数据', '震荡区间', '消息面', '主要情景', '可能出错的原因']) assert.ok(result.includes(part), part);
   assert.equal(await run('document.querySelectorAll("#aiResult img").length'), 0, '模型文本不得作为 HTML 执行');

@@ -1,6 +1,6 @@
 import { $ } from '../state.js';
 
-// 手机端顶栏只留品种、状态和 AI 分析，其余按钮收进「更多」。宽屏照常排在顶栏里
+// 手机端顶栏只留品种、状态、AI 分析和新闻，其余按钮收进「更多」。宽屏照常排在顶栏里
 const CLOSE_AFTER = '#btnResearch, #btnSim, #btnRefresh, #btnPause';
 
 export function bindTopMenu() {

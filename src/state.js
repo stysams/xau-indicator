@@ -220,6 +220,7 @@ export const state = {
   patternMode: 'classic',
   patternNews: null,
   patternNewsPause: false,
+  newsOpen: false,
   patternPos: null,
   patternDrag: null,
   patternCollapsed: false,

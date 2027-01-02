@@ -1,5 +1,16 @@
 # 发布说明
 
+### 2027-01-02
+
+- 新闻改用金十数据官方 MCP 和美联储官方订阅源，移除 FXStreet、CNBC。金十需自行申请 Token，配置方法见 README。
+  - 各来源在服务端合并，页面只有新闻面板一个列表，每条标明来源。风险提示、AI 解读和 AI 行情分析使用同一份数据，不再单独列出三条风险标题。美联储源在 `fed-news.cjs`，条目保留一个月。
+  - 顶栏新增「新闻」按钮和独立面板，代码在 `src/ui/news-panel.js`。「形态开单」的「新闻」标签页移除，高风险暂停和 AI 解读搬到新面板。
+  - MCP 客户端在 `jin10-mcp.cjs`，合并、补全和退避在 `jin10-news.cjs`，取代 `news-feeds.cjs`。`/api/pattern-news` 的路径不变，来源增加 `error`，条目增加 `id`、`kind`、`text`。
+  - 风险分类改为中文事件词，代码在 `src/indicators/pattern-news.js`。触发频率没有做过历史统计。实测金十 MCP 快讯晚 10 至 11 分钟送达，10 分钟暂停期主要靠美联储官方消息触发，30 分钟内的高风险标题改为只提示。
+  - AI 行情分析的新闻标题来自同一份数据，优先名额按主题限量，避免金价播报占满。
+  - `serve.js` 只提供网页资源类型，拒绝点开头的路径，防止 Token 文件从网页读到。
+  - 新增 `tests/jin10-news.mjs` 和 `tests/news-panel-browser.mjs`，取代 `tests/pattern-news-feeds.mjs`。
+
 ### 2027-01-01
 
 - 形态开单 3 分及以上周期（经典、稳健档，黄金、ETH、BTC）：持仓期间的同向新信号、反向新信号和反向形态也会提醒，不改动持仓。规则见 README，代码在 `computePatternPlan`，文字在 `pattern-status.js`，新增 `tests/pattern-alerts.mjs`。

@@ -9,8 +9,9 @@ let activeRequest = null;
 let nextCheck = 0;
 let wakeTimer = null;
 let onChange;
-const needed = () => !state.paused && state.mkt === 'xau' && state.tf === '1m' &&
-  state.ind.pattern && state.patternMode === 'enhanced';
+// 打开新闻面板时各品种、各周期都更新。面板关闭后，只有多周期增强档需要继续读取。
+const needed = () => !state.paused && (state.newsOpen || (state.mkt === 'xau' && state.tf === '1m' &&
+  state.ind.pattern && state.patternMode === 'enhanced'));
 
 export function currentPatternNews() {
   return newsView(state.patternNews, Date.now(), state.patternNewsPause);
@@ -26,7 +27,7 @@ function nextPoll(feed, startedAt, now) {
   return Math.max(now + MIN_WAIT, nextCheckAt);
 }
 
-// 行情安静时也能按服务端最早到期时间唤醒。只有绑定面板并且增强档启用时才设定定时器。
+// 行情安静时也能按服务端最早到期时间唤醒。只有绑定面板并且确有需要时才设定定时器。
 function schedulePoll() {
   if (!onChange || !needed() || wakeTimer !== null) return;
   wakeTimer = setTimeout(() => {
@@ -74,6 +75,12 @@ export function syncPatternNews() {
         schedulePoll();
       }
     });
+}
+
+// 用户填好 Token 后手动检查，不等下一次定时。
+export function recheckNews() {
+  nextCheck = 0;
+  return syncPatternNews();
 }
 
 export function bindPatternNews(refresh) {

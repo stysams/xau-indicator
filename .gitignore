@@ -7,3 +7,4 @@ memory/*.md
 node_modules/
 *.log
 tools/pattern-backtest/data/
+.jin10-token*

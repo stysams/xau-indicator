@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { state } from '../src/state.js';
-import { bindPatternNews, syncPatternNews } from '../src/net/pattern-news.js';
+import { bindPatternNews, recheckNews, syncPatternNews } from '../src/net/pattern-news.js';
 
 // 模拟浏览器时间和定时器，不依赖行情重绘、真实网络或墙钟等待。
 const minute = 60000;
@@ -103,4 +103,18 @@ syncPatternNews();
 await pending;
 assert.equal(state.patternNews, last);
 assert.equal(jobs.size, 0, '退出增强档时取消请求且不再轮询');
+
+// 打开新闻面板后，其他品种和周期也读取；关闭后停止。
+Object.assign(state, { newsOpen: true, mkt: 'eth', tf: '5m' });
+reply = () => ({ checkedAt: now, nextCheckAt: now + minute });
+now += 2 * minute;
+const seen = calls;
+await syncPatternNews();
+assert.equal(calls, seen + 1);
+assert.equal(onlyJob().at, now + minute);
+await recheckNews();
+assert.equal(calls, seen + 2, '手动检查不等定时');
+state.newsOpen = false;
+syncPatternNews();
+assert.equal(jobs.size, 0);
 console.log('PASS pattern-news-schedule');

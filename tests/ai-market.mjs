@@ -24,9 +24,9 @@ const headline = (title, ageHours, extra) => ({
 const feed = {
   sources: [{ name: '测试来源', ok: true }, { name: '失效来源', ok: false }],
   items: [
-    headline('Gold rises as dollar slips', 5), headline('Fed officials discuss interest rates', 2),
-    headline('Gold rises as dollar slips', 6), headline('Local football results', 1),
-    headline('Gold outlook from last week', 80), headline('Fed statement from the future', -1),
+    headline('美元走弱，现货黄金上涨', 5), headline('美联储官员讨论利率前景', 2),
+    headline('美元走弱，现货黄金上涨', 6), headline('足球联赛赛果', 1),
+    headline('上周黄金展望', 80), headline('来自未来的美联储声明', -1),
   ],
 };
 const build = (patch) => buildMarketInput({
@@ -34,12 +34,19 @@ const build = (patch) => buildMarketInput({
 });
 
 const news = pickMarketNews(feed, nowMs);
-assert.deepEqual(news.map((x) => x.title), ['Fed officials discuss interest rates', 'Gold rises as dollar slips']);
-assert.equal(pickMarketNews({ items: [headline('Fed cuts rates', 1, { url: 'javascript:alert(1)' })] }, nowMs)[0].url, '');
-const crowded = Array.from({ length: 25 }, (_, i) => headline('Euro slips ahead of Fed minutes ' + i, 1 + i / 100));
-const kept = pickMarketNews({ items: [...crowded, headline('Tanker struck by missile near Hormuz', 40)] }, nowMs);
+assert.deepEqual(news.map((x) => x.title), ['美联储官员讨论利率前景', '美元走弱，现货黄金上涨']);
+assert.equal(pickMarketNews({ items: [headline('美联储宣布降息25个基点', 1, { url: 'javascript:alert(1)' })] }, nowMs)[0].url, '');
+const crowded = Array.from({ length: 25 }, (_, i) => headline('欧元区通胀数据公布 ' + i, 1 + i / 100));
+const kept = pickMarketNews({ items: [...crowded, headline('油轮在霍尔木兹附近遭导弹击中', 40)] }, nowMs);
 assert.equal(kept.length, 20);
-assert.match(kept.at(-1).title, /Hormuz/, '外汇快讯不得挤掉地缘消息');
+const ticks = Array.from({ length: 30 }, (_, i) => headline('现货黄金短线播报 ' + i, 1 + i / 100));
+const mixed = pickMarketNews({ items: [...ticks, headline('美联储官员讲话', 30), headline('伊朗局势更新', 40), headline('美国GDP公布', 50)] }, nowMs);
+assert.equal(mixed.filter((x) => !x.title.includes('播报')).length, 2, '金价播报不得占满优先名额');
+assert.match(kept.at(-1).title, /霍尔木兹/, '普通快讯不得挤掉地缘消息');
+const fed = (title, hours, source) => headline(title, hours, { kind: 'fed', source });
+const official = pickMarketNews({ items: [...crowded, fed('Minutes of the Federal Open Market Committee', 41, '美联储公告'),
+  fed('Bowman, Supervision and Regulation', 1, '美联储讲话'), fed('Federal Reserve issues FOMC statement', 80, '美联储公告')] }, nowMs);
+assert.deepEqual(official.filter((x) => x.source.startsWith('美联储')).map((x) => x.title), ['Minutes of the Federal Open Market Committee'], '美联储官方消息进入 AI 分析，无关讲话和 72 小时前的除外');
 
 const input = build();
 assert.deepEqual(input.sent, { '15m': 360, '5m': 360, '1m': 360 });
@@ -51,7 +58,7 @@ assert.ok((summary[2].match(/（/g) || []).length <= 6);
 assert.equal((input.text.match(/^time,open/gm) || []).length, 3);
 assert.match(input.text, /现价：3600\.00，5m ATR [\d.]+/);
 assert.match(input.text, /2026-12-29 21:30，北京时间 UTC\+8/);
-assert.match(input.text, /1\. 12-29 19:30 \| 测试来源 \| Fed officials/);
+assert.match(input.text, /1\. 12-29 19:30 \| 测试来源 \| 美联储官员/);
 assert.match(input.text, /未能读取的来源：失效来源/);
 const minute = input.text.split('[1m]')[1].trim().split('\n');
 assert.ok(minute.at(-1).startsWith('12-29 21:29,'), '未收盘的 21:30 不能发送');
@@ -84,7 +91,7 @@ assert.match(plan.resistances[0].match, /高点/);
 assert.ok(plan.resistances[0].zone[0] < plan.resistances[0].zone[1]);
 assert.equal(plan.resistances[1].match, '', '数据里没有的点位要标明');
 assert.equal(plan.notes.length, 2);
-assert.deepEqual(plan.news.map((x) => [x.id, x.title, x.impact]), [[2, 'Gold rises as dollar slips', '偏多']]);
+assert.deepEqual(plan.news.map((x) => [x.id, x.title, x.impact]), [[2, '美元走弱，现货黄金上涨', '偏多']]);
 assert.deepEqual(plan.levels.map((x) => x.kind), ['res', 'res', 'sup', 'long', 'short']);
 const marked = parseMarketAnalysis(JSON.stringify(answer), { ...input, refs: [{ price: 3595.2, label: '5m 摆动低点' }, { price: 3595, label: '4h 摆动低点', big: true }] });
 assert.deepEqual([marked.supports[0].match, marked.supports[0].big], ['5m 摆动低点', '4h 摆动低点'], '小周期依据优先，另标大周期重合');

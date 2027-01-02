@@ -2,7 +2,7 @@ import { tfSpanMs } from './bars.js';
 import { pad2 } from './format.js';
 import { atr, bandArr, bollCore, ema, macdOf, rsi, swings } from './math.js';
 import { buildAiRequest, extractJsonCandidates, normalizeAiBarCount, parsePriceNum } from './ai-analysis.js';
-import { classifyHeadline } from '../indicators/pattern-news.js';
+import { GOLD, newsRule } from '../indicators/pattern-news.js';
 
 // 主分析周期发送完整 K 线，根数由用户选择。大周期只发指标和现价附近的高低点，这里的根数是取高低点的范围。
 export const MARKET_TFS = ['15m', '5m', '1m'];
@@ -88,23 +88,33 @@ export function indicatorLine(bars, fix) {
   return parts.filter(([, v]) => Number.isFinite(v)).map(([k, v]) => k + ' ' + fix(v)).join('，');
 }
 
-// 外汇快讯数量多，会挤掉更要紧的消息，因此先保留黄金、地缘和美联储相关标题，余下名额再按时间补。
-const isCoreNews = (x) => /\b(?:gold|xau|bullion)\b/i.test(x.title) || String(x.source).startsWith('美联储') ||
-  classifyHeadline(x.title).category === '地缘局势';
+// 快讯数量多，会挤掉更要紧的消息，因此先保留黄金、地缘和美联储相关标题，余下名额再按时间补。
+// 同一主题常常连发，优先名额按主题限量，避免二十条全是金价播报。
+const CORE_TOPICS = [GOLD, /美联储|鲍威尔|FOMC/i];
+const CORE_MAX = 7;
+function coreTopic(item) {
+  const index = item.kind === 'fed' ? 1 : CORE_TOPICS.findIndex((topic) => topic.test(item.title));
+  return index >= 0 ? index : newsRule(item).category === '地缘局势' ? 'geo' : null;
+}
 
 export function pickMarketNews(feed, nowMs) {
   const seen = new Set();
-  return (Array.isArray(feed && feed.items) ? feed.items : [])
+  const counts = {};
+  const rows = (Array.isArray(feed && feed.items) ? feed.items : [])
     .filter((x) => {
       const title = typeof x?.title === 'string' ? x.title.trim() : '';
       const key = title.toLowerCase();
       if (!title || seen.has(key) || !(x.publishedAt <= nowMs) || nowMs - x.publishedAt > NEWS_AGE_MS ||
-          !classifyHeadline(title)) return false;
+          !newsRule(x)) return false;
       seen.add(key);
       return true;
     })
-    .sort((a, b) => Number(isCoreNews(b)) - Number(isCoreNews(a)) || b.publishedAt - a.publishedAt)
-    .slice(0, NEWS_MAX)
+    .sort((a, b) => b.publishedAt - a.publishedAt);
+  const core = new Set(rows.filter((x) => {
+    const topic = coreTopic(x);
+    return topic !== null && (counts[topic] = (counts[topic] || 0) + 1) <= CORE_MAX;
+  }));
+  return [...core, ...rows.filter((x) => !core.has(x))].slice(0, NEWS_MAX)
     .sort((a, b) => b.publishedAt - a.publishedAt)
     .map((x, i) => ({
       id: i + 1, title: x.title.trim().slice(0, 300), source: String(x.source || ''),
@@ -127,7 +137,7 @@ export function composeInput({ market, ticker, feed, calendar, nowMs, priceLine,
     calendar ? '已知排期：' + calendar : '',
     '',
     '[新闻] ' + (news.length ? '过去 72 小时的相关标题，仅有标题：' :
-      feed ? '没有相关标题。' : '新闻服务不可用，本次没有消息面数据。'),
+      badSources.length ? '部分来源读取失败，没有取得相关标题，不能当作没有消息。' : feed ? '没有相关标题。' : '新闻服务不可用，本次没有消息面数据。'),
     ...news.map((x) => x.id + '. ' + bjStamp(x.publishedAt) + ' | ' + x.source + ' | ' + x.title.replace(/\s+/g, ' ')),
     badSources.length ? '未能读取的来源：' + badSources.join('、') : '',
     '',

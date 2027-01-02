@@ -71,20 +71,20 @@ try {
   const apply = () => run('document.querySelector(".pat-news-ai-config button").click();true');
   await run(`(async () => {
     const { state } = await import('./src/state.js');
-    const { renderPatternPanel } = await import('./src/ui/pattern-float.js');
+    const { renderNewsPanel } = await import('./src/ui/news-panel.js');
     state.ind.pattern = true;
     const now = Date.now();
     Object.assign(state, { paused:true, mkt:'xau', tf:'1m', patternMode:'enhanced', patternNews: {
       checkedAt: now, sources: [{ name:'fixture', ok:true, at:now }],
-      items: [{ title:'Federal Reserve comments on interest rates', source:'fixture', url:'https://example.invalid/private',
+      items: [{ title:'美联储官员就利率发表讲话', source:'fixture', url:'https://example.invalid/private',
         publishedAt:now-10000, receivedAt:now-2000 }],
     }});
-    renderPatternPanel(state.klines, state.ticker);
-    document.getElementById('btnPatternNews').click();
+    document.getElementById('btnNews').click();
+    renderNewsPanel();
     document.getElementById('patNewsOptions').open = true;
     return true;
   })()`);
-  assert.match(await run('document.getElementById("patNewsList").textContent'), /第 1 条.*Federal Reserve/);
+  assert.match(await run('document.getElementById("newsList").textContent'), /美联储官员.*AI 解读第 1 条/);
   assert.match(await invoke(), /请先完成/);
   await change('patNewsAiUrl', base + '/v1');
   await change('patNewsAiModel', 'mock-responses');
@@ -98,7 +98,7 @@ try {
   assert.equal(requests[0].body.store, false);
   assert.equal(requests[0].body.text.format.strict, true);
   assert.equal(JSON.parse(requests[0].body.input[0].content[0].text)[0].title,
-    await run('document.querySelector("#patNewsList a").textContent'));
+    await run('document.querySelector("#newsList a").textContent'));
   assert.ok(!JSON.stringify(requests[0].body).includes('private'));
   failure = 400;
   assert.match(await invoke(), /HTTP 400.*Responses 兼容模式/);
@@ -127,7 +127,7 @@ try {
   assert.ok(await run('!JSON.stringify(localStorage).includes(' + JSON.stringify(key) + ')'));
   await page.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, mobile: true, deviceScaleFactor: 1 });
   await sleep(150);
-  assert.ok(await run('["patternBox", "patNewsDetails"].every(id=>{ const el=document.getElementById(id);return el.scrollWidth<=el.clientWidth; })'));
+  assert.ok(await run('["newsPanel", "newsBody"].every(id=>{ const el=document.getElementById(id);return el.scrollWidth<=el.clientWidth; })'));
   console.log('PASS pattern-news-ai-browser');
 } finally {
   page?.close();

@@ -74,7 +74,7 @@ export function syncPatternPages(mode, pack, bars) {
   if (currentChart !== chart) {
     currentChart = chart;
     $('patInstrument').textContent = mkt().name + ' · ' + state.tf;
-    $('btnPatternFilters').hidden = $('btnPatternNews').hidden = !enhanced;
+    $('btnPatternFilters').hidden = !enhanced;
     selectTab($('btnPatternSignal'));
   }
   if (inspecting('now') && $('patNowRow').hidden) inspectPattern(null);
@@ -82,10 +82,6 @@ export function syncPatternPages(mode, pack, bars) {
   $('patFilterWait').hidden = !!info;
   $('patFilterLink').hidden = !info || !!pack.active;
   if (info) $('patBackdrop').textContent = '15 分钟' + info.trend + ' · 1 分钟' + info.regime.label;
-  const high = info?.news?.level === 'high';
-  $('patPauseState').textContent = state.patternNewsPause ? '已开启' : '已关闭';
-  $('btnPatternNews').classList.toggle('has-alert', high);
-  $('btnPatternNews').setAttribute('aria-label', high ? '新闻，有高风险提示' : '新闻');
   $('btnPatternSignal').classList.toggle('has-alert', !!$('patTf').querySelector('.is-fresh'));
   $('patPeriodNote').hidden = !$('patTf').hidden;
   $('patVerdictDetail').textContent = enhanced ? '' : $('patVerdict').title;

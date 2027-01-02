@@ -7,7 +7,7 @@
  * 2. 把 /api/v4/tradfi/*、/api/v4/futures/* 转发到 GATE_API_HOST（默认 api.gateio.ws）
  * 3. 把 /ws/tradfi 转到 fx-ws.gateio.ws/v4/ws/tradfi
  * 4. 把 /ws/futures 转到 fx-ws.gateio.ws/v4/ws/usdt（USDT 永续）
- * 5. 按需读取 /api/pattern-news 的固定公开订阅源
+ * 5. 按需读取金十数据 MCP 的快讯资讯和美联储官方订阅源，由 /api/pattern-news 提供给页面
  * 6. 用户手动启用本机转发后，接收本机同源页面对 /api/pattern-news/interpret 的新闻解读请求，
  *    以及 /api/ai/analyze 的行情分析请求
  */
@@ -74,6 +74,9 @@ function safePath(urlPath) {
   const rel = raw.replace(/^\/+/, '') || 'gold-minute.html';
   const resolved = path.resolve(ROOT, rel);
   if (resolved !== ROOT && !resolved.startsWith(ROOT + path.sep)) return null;
+  // 只提供页面资源。.jin10-token、.git 等点开头的路径和其他类型的文件不能从网页读到
+  if (path.relative(ROOT, resolved).split(path.sep).some((part) => part.startsWith('.')) ||
+      !TYPES[path.extname(resolved)]) return null;
   return resolved;
 }
 
@@ -282,6 +285,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
 };
 
 function wsAccept(key) {
@@ -524,7 +528,7 @@ const server = http.createServer((req, res) => {
       send(res, 400, JSON.stringify({ message: '新闻接口不接收查询参数' }), type);
       return;
     }
-    const { patternNews } = require('./news-feeds.cjs');
+    const { patternNews } = require('./jin10-news.cjs');
     patternNews().then(
       (data) => send(res, 200, JSON.stringify(data), type),
       () => send(res, 503, JSON.stringify({ message: '新闻服务暂时不可用' }), type)

@@ -41,6 +41,7 @@ try {
       </div>
       <span class="chip" id="sessChip"><i class="live" id="liveDot"></i><span id="sessText">连接中</span><span class="sess-live" id="sessLive"></span></span>
       <button type="button" class="btn ai-top-btn" id="btnAi" aria-pressed="false" aria-controls="aiPanel" title="结合新闻与 1 分、5 分、15 分 K 线，分析趋势、支撑压力和多空转折">AI 分析<span class="ai-live-dot" id="aiLiveDot" hidden></span></button>
+      <button type="button" class="btn ai-top-btn" id="btnNews" aria-pressed="false" aria-controls="newsPanel" title="打开新闻面板，含金十快讯、资讯和美联储官方消息">新闻<span class="ai-live-dot is-warn" id="newsDot" hidden></span></button>
       <button type="button" class="btn top-more" id="btnTopMore" aria-expanded="false" aria-controls="topActions" aria-label="更多功能" title="更多功能">
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
@@ -614,6 +615,57 @@ try {
       </div>
     </aside>
 
+    <aside class="ai-panel news-panel" id="newsPanel" aria-labelledby="newsTitle" hidden>
+      <div class="ai-head" id="newsDrag" title="拖动标题栏可移动位置，双击恢复默认">
+        <div class="ai-head-main">
+          <span class="ai-grip" aria-hidden="true"></span>
+          <h2 id="newsTitle">新闻</h2>
+        </div>
+        <div class="ai-head-actions">
+          <button type="button" class="btn ai-head-btn" id="btnNewsFold" aria-expanded="true" aria-controls="newsBody">收起</button>
+          <button type="button" class="btn ai-head-btn" id="btnNewsClose">关闭</button>
+        </div>
+      </div>
+      <div class="ai-body" id="newsBody">
+        <div class="news-status">
+          <div class="pat-news-heading"><strong id="patNews"></strong><span id="patNewsChecked"></span></div>
+          <p id="patNewsWhy"></p>
+        </div>
+        <div class="news-setup" id="newsSetup" hidden>
+          <strong>填写金十 Token</strong>
+          <ol>
+            <li>打开<a href="https://mcp.jin10.com/app/" target="_blank" rel="noopener noreferrer">金十数据智能开放平台</a>，登录后点「激活」申请 MCP Token。</li>
+            <li>在项目目录（serve.js 旁边）新建文本文件 <code>.jin10-token</code>，粘贴 Token 并保存。</li>
+            <li>点下方按钮，不需要重启服务。</li>
+          </ol>
+          <button type="button" class="pat-btn" id="btnNewsRecheck">重新检查</button>
+          <small>没有 Token 时只有美联储官方消息。Token 只由本机服务读取，不会发给页面，也不会提交到 Git。</small>
+        </div>
+        <details id="patNewsOptions" class="ai-cfg">
+          <summary class="ai-cfg-sum"><span class="ai-cfg-title">风险提示与 AI 解读</span><span class="ai-cfg-meta">高风险暂停<span id="patPauseState"></span></span></summary>
+          <div class="pat-news-actions">
+            <label><input type="checkbox" id="patNewsPause" aria-describedby="patNewsPauseNote">高风险新闻发布后 10 分钟内暂停新信号</label>
+            <small id="patNewsPauseNote">只作用于黄金 1 分「多周期增强」档，从发布时间起算。金十快讯实测晚 10 分钟以上才送达，基本不会触发。能及时触发的主要是美联储官方的决议声明和临时流动性公告。标题匹配可能误判。消息已过期或缺失时仍按原规则判断。</small>
+            <button type="button" class="pat-btn" id="patNewsAi" aria-controls="patNewsAiResult" aria-describedby="patNewsAiNote">用已配置的 AI 解读</button>
+            <small id="patNewsAiNote">仅在点击解读后，将下方列表中标有「AI 解读第 1 至 3 条」的新闻标题、来源、发布时间和接收时间发送给已配置的 AI。可能产生费用。</small>
+            <div id="patNewsAiResult" role="status" hidden></div>
+          </div>
+        </details>
+        <div class="news-bar">
+          <div class="seg" role="group" aria-label="新闻来源">
+            <button type="button" data-news-kind="all" aria-pressed="true">全部</button>
+            <button type="button" data-news-kind="flash" aria-pressed="false">快讯</button>
+            <button type="button" data-news-kind="article" aria-pressed="false">资讯</button>
+            <button type="button" data-news-kind="fed" aria-pressed="false">美联储</button>
+          </div>
+          <label><input type="checkbox" id="newsRelated">只看相关</label>
+        </div>
+        <ul class="news-list" id="newsList"></ul>
+        <p class="ai-empty" id="newsEmpty" hidden></p>
+        <p class="ai-foot">来自金十数据 MCP 和美联储官网，按发布时间排列，时间为本地时间。金十快讯和美联储每分钟、金十资讯每 5 分钟检查一次。金十快讯实测晚 10 分钟以上，同一事件可能先见美联储英文原文，再见金十中文快讯。</p>
+      </div>
+    </aside>
+
     <aside class="pat-panel" id="patternBox" aria-labelledby="patternTitle" hidden>
       <div class="pat-head" id="patternDrag" title="拖动标题栏移动面板，拖动边缘调整大小，双击标题栏恢复默认布局">
         <div class="pat-head-col pat-head-left">
@@ -643,7 +695,6 @@ try {
         <div class="pat-tabs" role="tablist" aria-label="交易面板">
           <button type="button" id="btnPatternSignal" role="tab" aria-selected="true" aria-controls="patSignalPage">总览</button>
           <button type="button" id="btnPatternFilters" role="tab" aria-selected="false" aria-controls="patFilterPage" tabindex="-1" hidden>过滤</button>
-          <button type="button" id="btnPatternNews" role="tab" aria-selected="false" aria-controls="patNewsDetails" tabindex="-1" hidden>新闻</button>
           <button type="button" id="btnPatternSet" role="tab" aria-selected="false" aria-controls="patSetBox" tabindex="-1">设置</button>
         </div>
         <div class="pat-pages">
@@ -737,22 +788,6 @@ try {
                 <div class="pat-val" id="patCalendarNext"></div>
               </div>
             </div>
-          </section>
-          <section id="patNewsDetails" class="pat-context" role="tabpanel" aria-labelledby="btnPatternNews" tabindex="0" hidden>
-            <div class="pat-news-heading"><strong id="patNews"></strong><span id="patNewsChecked"></span></div>
-            <p id="patNewsWhy"></p>
-            <details id="patNewsOptions" class="pat-method">
-              <summary>高风险暂停<span id="patPauseState"></span> · AI 解读</summary>
-              <div class="pat-news-actions">
-                <label><input type="checkbox" id="patNewsPause" aria-describedby="patNewsPauseNote">高风险新闻发布后 10 分钟内暂停新信号</label>
-                <small id="patNewsPauseNote">从发布时间起算。标题匹配可能误判。消息已过期或缺失时仍按原规则判断。</small>
-                <button type="button" class="pat-btn" id="patNewsAi" aria-controls="patNewsAiResult" aria-describedby="patNewsAiNote">用已配置的 AI 解读</button>
-                <small id="patNewsAiNote">仅在点击解读后，将本页最多三条新闻的标题、来源、发布时间和接收时间发送给已配置的 AI。可能产生费用。</small>
-                <div id="patNewsAiResult" role="status" hidden></div>
-              </div>
-            </details>
-            <ul id="patNewsList"></ul>
-            <p class="pat-news-info">均为本地时间。首次获取时差包括服务未运行或未轮询的时间。CNBC 每小时检查一次，其他来源最快每分钟检查一次。消息可能延迟。</p>
           </section>
           <section id="patSetBox" role="tabpanel" aria-labelledby="btnPatternSet" tabindex="0" hidden>
             <div class="pat-row" id="patAtrRow" title="经典档的止损距离 = 倍数 × ATR。TP1 与止损等距，TP2 按原来的 R 倍数一起放大或缩小。按品种和周期分别保存；改动后按仅观察显示">

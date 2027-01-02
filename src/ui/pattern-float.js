@@ -1,5 +1,5 @@
 import { barsMatchTf, pbClosedEnd } from '../core/bars.js';
-import { fmtHms, fmtMd, px } from '../core/format.js';
+import { px } from '../core/format.js';
 import {
   ATR_MULT, PATTERN_STATS_MIN_N, defaultAtrMults, getPatternPlan, isAlertTf, normalizeAtrMult, normalizePanelMode, panelAtrMult,
 } from '../indicators/pattern.js';
@@ -11,8 +11,7 @@ import { analyzeTrend } from '../indicators/pattern-trend.js';
 import { isZbMode } from '../indicators/pattern-zb.js';
 import { PATTERN_VALIDATION, patternValidationFor } from '../indicators/pattern-validation.js';
 import { loadMain, loadMtf } from '../net/loader.js';
-import { currentPatternNews, syncPatternNews } from '../net/pattern-news.js';
-import { syncPatternNewsAi } from './pattern-news-ai.js';
+import { syncPatternNews } from '../net/pattern-news.js';
 import { bindPatternPages, inspecting, inspectPattern, syncPatternPages } from './pattern-pages.js';
 import { barsForChart } from '../net/rest.js';
 import { syncPatternFeeds } from '../net/usidx.js';
@@ -366,54 +365,11 @@ function renderPoints(pack, observe) {
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 
-function newsTime(ms) {
-  return Number.isFinite(ms) && ms > 0 ? fmtMd(ms / 1000) + ' ' + fmtHms(ms / 1000) : '未知';
-}
-
-function newsItem(item, index) {
-  const row = document.createElement('li');
-  const source = document.createElement('small');
-  source.textContent = '第 ' + (index + 1) + ' 条 · ' + (item.source || '来源未知') + ' · ' + (item.category || '未分类');
-  const title = document.createElement('a');
-  title.textContent = item.title || '标题缺失';
-  try {
-    const url = new URL(item.url);
-    if (url.protocol === 'https:' && !url.username && !url.password) {
-      title.href = url.href;
-      title.target = '_blank';
-      title.rel = 'noopener noreferrer';
-    }
-  } catch { /* 地址无效时仅展示标题 */ }
-  const times = document.createElement('small');
-  const seconds = Math.floor((item.receivedAt - item.publishedAt) / 1000);
-  const delay = seconds < 60 ? seconds + ' 秒' : seconds < 3600 ? Math.floor(seconds / 60) + ' 分钟' :
-    Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分钟';
-  times.textContent = '发布 ' + newsTime(item.publishedAt) + ' · 服务端首次获取 ' + newsTime(item.receivedAt) +
-    '（相隔 ' + delay + '）';
-  row.append(source, title, times);
-  return row;
-}
-
-let lastNewsItems = '';
-
-// 行情尚未就绪时也要显示解读按钮读取的标题，避免解读引用列表中不存在的编号。
-function renderContext({ regime, quality, news = currentPatternNews() }) {
+function renderContext({ regime, quality }) {
   $('patRegime').textContent = regime?.label || '等待数据';
   $('patRegimeWhy').textContent = regime?.why || '等待足够的已收盘行情。';
   $('patQuality').textContent = quality?.label || '等待形态';
   $('patQualityWhy').textContent = quality?.why || '暂时没有可评分的形态。';
-  $('patNews').textContent = news?.label || '等待刷新';
-  $('patNews').classList.toggle('is-warn', news?.level !== 'normal');
-  $('patNewsWhy').textContent = news?.why || '尚未取得新闻数据。';
-  $('patNewsChecked').textContent = news?.checkedAt ? fmtHms(news.checkedAt / 1000) + ' 检查' : '尚未检查';
-  // 行情每秒重绘数次。没有新标题时保留原节点，方便点开新闻和键盘导航。
-  const items = (news?.items || []).slice(0, 3);
-  const key = JSON.stringify(items);
-  if (key !== lastNewsItems) {
-    $('patNewsList').replaceChildren(...items.map(newsItem));
-    syncPatternNewsAi();
-    lastNewsItems = key;
-  }
 }
 
 // 「状态」：趋势与持仓进展；不开单的原因（波动不足、连损暂停）收起设置后也看得到
